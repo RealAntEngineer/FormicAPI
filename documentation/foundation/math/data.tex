@@ -1,0 +1,101 @@
+%! Author = RealAntEngineer
+%! Date = 30/10/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Tabulated data}
+
+    The \code{math.data} package stores functions that are known only through samples: computed or measured once, then looked up by interpolation. A lookup is a few tree searches and a linear blend, nothing is solved. The package is documented as holding long-term data, and the loaders of the content part build these tables from resource files. Table~\ref{tab:data-classes} lists the classes.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Class & Role \\
+            \midrule
+            \code{StepMode} & the transform of an axis: linear or logarithmic \\
+            \code{OneDTabulatedFunction} & $y(x)$ from a sorted table, with a regular step in the transformed axis \\
+            \code{ReversibleOneDTabulatedFunction} & a $y(x)$ table and the table of its inverse $x(y)$, both built from a Java function \\
+            \code{TwoDTabulatedFunction} & $z(x,y)$ from a table of rows, with a step and a mode per axis \\
+            \code{TwoDSparseTabulatedFunction} & the same table without step and mode: the samples may sit anywhere \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The classes of the data package.}
+        \label{tab:data-classes}
+    \end{table}
+
+    All tables are stored in \code{TreeMap<Float,Float>} (one dimension) or \code{TreeMap<Float,TreeMap<Float,Float>>} (two dimensions, $x \to (y \to z)$), and every value is a \code{float}. The sorted map gives the neighbours of a query with \code{floorEntry} and \code{ceilingEntry} in $O(\log n)$. The price is memory: each sample is a boxed key and a boxed value inside a tree node, much heavier than two primitive arrays. The source already carries a \code{TODO} to move the two-dimensional table to a full grid of primitive arrays, since the steps are stored but, as shown below, not used by the lookup.
+
+    \section{Axis transform}
+
+    A \code{StepMode} is a pair of functions, \code{forward} $\varphi$ and \code{inverse} $\varphi^{-1}$. \code{LINEAR} is the identity, \code{LOGARITHMIC} is $\ln$ and $\exp$. A table declares a step $h$ in the transformed axis, so the sample points of an axis are meant to be
+    \begin{equation}
+        x_k = \varphi^{-1}(kh), \qquad k \in \mathbb{Z},
+        \label{eq:step-grid}
+    \end{equation}
+    equally spaced for \code{LINEAR} and equally spaced in ratio for \code{LOGARITHMIC}: a table over a pressure from $10^{3}$ to $10^{7}$ needs few points at the high end, because each point is a constant factor from the previous one. The enum also exposes a \code{CODEC} that writes the mode as its name (\code{"LINEAR"}, \code{"LOGARITHMIC"}), which is what the resource files contain.
+
+    \section{One-dimensional table}
+
+    \code{OneDTabulatedFunction(table, step, mode, clamp)} evaluates with \code{evaluate(x)}. An empty table throws \code{IllegalStateException}. For a query $x$ the cases are:
+    \begin{description}
+        \item[Outside the table] If $x$ is at or below the first key, or at or above the last, the result is the end value when \code{clamp} is true. Otherwise the line through the two samples at that end is extended, \emph{in $x$ and whatever the mode}. A table of a single sample returns that sample.
+        \item[Inside the table] The query is mapped to the transformed axis, $s = \varphi(x)/h$, and bracketed by $k=\lfloor s \rfloor$ and $k+1$. The two bracketing keys are rebuilt as $X_1=\varphi^{-1}(kh)$ and $X_2=\varphi^{-1}((k+1)h)$, looked up in the map, and blended with the fractional part $t=s-k$:
+        \begin{equation}
+            y(x) = (1-t)\,y(X_1) + t\,y(X_2).
+        \end{equation}
+        This is linear in $\varphi(x)$: in logarithmic mode, linear in $\ln x$.
+    \end{description}
+
+    \paragraph{Exact keys.} The bracketing keys are rebuilt by computing $\varphi^{-1}(kh)$ in \code{double} and rounding to \code{float}, then looked up by equality. The table must therefore contain exactly those floats. When it does not (one of the two keys is missing), the code falls back on the nearest stored neighbours, \code{floorEntry} and \code{ceilingEntry} of $x$, and blends them \emph{linearly in $x$}. In linear mode the two paths give the same value up to rounding. In logarithmic mode they differ, and which one runs depends on float rounding. A table with the keys $1$, $10$, $100$ and $h=\ln 10$ shows it: at $x=\sqrt{10}$ the lookup hits both keys and returns the log-linear value $0.5$ (the values at the keys are $0$, $1$, $2$), while at $x=10^{1.5}$ the rebuilt upper key is $100.00001$, which is absent, and the fallback returns $1.24$ instead of the log-linear $1.5$. Two consequences follow. The grid of equation~\eqref{eq:step-grid} is anchored at $0$ of the transformed axis, not at the first key, so a table whose keys are not multiples of $h$ always takes the fallback. And a logarithmic table should be generated by the same arithmetic as the lookup, which is what \code{TwoDTabulatedFunction.populate} and \code{ReversibleOneDTabulatedFunction} do. \todo{decide whether the fallback should interpolate in the transformed axis too; today the result of a logarithmic table depends on float rounding}
+
+    \section{Reversible table}
+
+    \code{ReversibleOneDTabulatedFunction(f, min, max, stepMode, step, inverseStepMode, inverseStep)} samples a Java function $f$ and builds both $y=f(x)$ and its inverse $x=f^{-1}(y)$, so that a property can be read in either direction (the variable names in the source, $T$ and $\log P$, point at a saturation curve: temperature from pressure and pressure from temperature). Both lookups are exposed as \code{getF} and \code{getInverseF}, and both tables are created with \code{clamp = true}.
+
+    \paragraph{Forward table.} Starting at $x=\texttt{min}$, the sample points follow $x \leftarrow \varphi^{-1}(\varphi(x)+h)$ while $x < \texttt{max}$. The bound is exclusive, so the last sample is below \texttt{max} (with $f(x)=x^2$ on $[1,10)$ and $h=0.5$ the last sample is $x=9.5$, and \code{getF(10)} returns $f(9.5)=90.25$). A point where $f$ throws is skipped silently and leaves a gap that the lookup then interpolates across; a \code{NaN} result, on the other hand, is stored (the two-dimensional \code{populate} drops it).
+
+    \paragraph{Inverse table.} The range of $y$ is taken from the first and the last sample, a regular grid with step $h'$ is laid on $\psi(y)$ ($\psi$ is the inverse step mode), and for each grid value the first segment of the forward table that brackets it is found and interpolated linearly, in $\psi(y)$, to get $x$. The number of grid points is $\lfloor(\psi(y_{\text{last}})-\psi(y_{\text{first}}))/h'\rfloor$ and the last one is not generated. This has three consequences:
+    \begin{itemize}
+        \item $f$ must increase with $x$. For a decreasing function the number of grid points is negative, the inverse table stays empty and \code{getInverseF} throws \code{IllegalStateException} (checked with $1/x$).
+        \item With a logarithmic inverse mode, $y$ must be positive, as $\ln y$ is taken.
+        \item The inverse is an interpolation of an interpolation: $f^{-1}(f(7.3))$ returned $7.308$ in a check with $f(x)=x^2$, $h=0.5$ and $h'=0.05$ in $\ln y$. Choose $h'$ fine enough for the accuracy required.
+    \end{itemize}
+    The construction is a loop over the grid with an inner scan of the forward table, so it costs $O(n_{\text{grid}}\,n)$ and is meant to run once, at start-up.
+
+    \section{Two-dimensional table}
+
+    \code{TwoDTabulatedFunction} (built from the table, the two steps, the two modes and the \code{clamp} flag) evaluates $z(x,y)$ with \code{evaluate(x, y)}. Each $x$ owns a row, a map from $y$ to $z$, and rows may have different $y$ keys. The lookup is a bilinear interpolation done in two passes:
+    \begin{enumerate}
+        \item find the rows below and above $x$ (\code{floorEntry}, \code{ceilingEntry});
+        \item in each of the two rows interpolate linearly in $y$ at the query's $y$;
+        \item interpolate the two results linearly in $x$.
+    \end{enumerate}
+    A query that falls exactly on a row (the two rows are the same entry) uses that row alone. An empty table or an empty row throws \code{IllegalStateException}.
+
+    \paragraph{Interpolation is linear in $x$ and $y$.} Unlike the one-dimensional class, the two-dimensional lookup never uses the steps or the modes: it interpolates linearly in the raw coordinates, even for a logarithmic axis. The steps and modes are only stored, so that the table can be serialised and rebuilt (they are written by the codec of the loaders), and used by \code{populate}. On a logarithmic axis this means a coarse table is interpolated as a straight line in $x$, not in $\ln x$. \todo{say whether this is intended, or whether the lookup should map the query through the axis mode as the one-dimensional class does}
+
+    \paragraph{Outside the table.} With \code{clamp} true, the query is clamped to the nearest row in $x$ and to the nearest sample in $y$ within the row. With \code{clamp} false the two axes behave differently, as the code stands:
+    \begin{itemize}
+        \item In $y$ the line through the two end samples of the row is extended (for $z=x+10y$ sampled on $[0,2]^2$, $z(0.5,5)$ returns $50.5$, the exact value).
+        \item In $x$ nothing is extended: the nearest row is used as is, so the value is constant beyond the first and last row. For the same function, $z(5,0.5)$ returns $7$, the value at $x=2$, where the linear extension would give $10$.
+    \end{itemize}
+    \todo{decide whether \code{clamp = false} should also extrapolate along $x$; the helper \code{extrapolateZ} is named as if it did, but it only returns the nearest row}
+
+    \paragraph{Generating a table.} The static \code{populate(f, xStart, yStart, xEnd, yEnd, xNbr, yNbr, xMode, yMode, clamp)} builds a table from a function of two floats. The steps are derived from the counts: $h_x = (\varphi_x(x_{\text{end}})-\varphi_x(x_{\text{start}}))/(x_{\text{nbr}}-1)$, and the same for $y$, so the end points are included (up to a tolerance of $10^{-6}$ on the bound). A sample where $f$ returns \code{NaN} is dropped and one where $f$ throws is dropped and printed to the standard output; a row that ends up empty is kept in the table and will make \code{evaluate} throw when the query falls on it. The tolerance is absolute and the points are accumulated in \code{float}, so the last point can be lost: with a logarithmic $x$ axis from $1$ to $100$ and 5 points, the fifth point is computed as $100.00001$, past $100+10^{-6}$, and the table is built with four rows only ($1,\ 3.16,\ 10,\ 31.6$). A query at $100$ is then out of range. \todo{compare the end point with a relative tolerance, or generate the points as $\varphi^{-1}(\varphi(x_{\text{start}})+i\,h)$ from the index}
+
+    \paragraph{Chunking and merging.} A table can be split and reassembled. \code{split(maxElements)} cuts the rows into tables with the same steps, modes and clamp, closing a chunk as soon as it holds \code{maxElements} samples or more, so a chunk can exceed the limit by up to one row, and a row is never divided. \code{mergeFrom(other, overwrite)} copies the samples of another table into this one, keeping the existing value on a collision unless \code{overwrite} is true. This is what the content loaders use to send a table to a client in several network tags of about $1000$ samples (\code{splitSerialize}) and rebuild it on arrival (\code{mergeFromNBT}, called with \code{overwrite = false}). Chunks and \code{getTableCopy()} are shallow copies: the outer map is new, but the row maps are shared with the original, so a \code{mergeFrom} on one of them can change the rows of the others.
+
+    \section{Sparse table}
+
+    \code{TwoDSparseTabulatedFunction(table, clamp)} has the same table type, the same bilinear lookup (the same code, down to the helpers), the same out-of-range behaviour and the same \code{split}, \code{mergeFrom}, \code{clear} and \code{isEmpty}. It drops the steps and the modes, and with them \code{populate} and the accessors for them. It is the right class when the samples are irregular. As the two-dimensional lookup ignores the steps anyway, the two classes interpolate identically.
+
+    \paragraph{Choosing.} Use the one-dimensional table for a single variable with a regular grid in a transformed axis; the reversible one when the inverse is needed as well; the two-dimensional table when a grid was produced by \code{populate} and its steps must be stored with it; the sparse one for anything else. All of them are unsafe for concurrent mutation (\code{mergeFrom}, \code{clear}) while being read, as they wrap plain \code{TreeMap}s without synchronisation.
+
+    \paragraph{Tests.} \todo{no test of this package is part of the archive; list them once they are available}
+
+\end{document}

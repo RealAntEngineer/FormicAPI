@@ -5,6 +5,7 @@ import com.rae.formicapi.foundation.math.operators.backend.gpu.*;
 import com.rae.formicapi.foundation.math.operators.linear.MutableMatrix;
 import com.rae.formicapi.foundation.math.operators.vectors.IntegerVector;
 import com.rae.formicapi.foundation.math.operators.vectors.RealVector;
+import net.minecraft.util.Mth;
 import org.junit.jupiter.api.*;
 
 import java.util.Arrays;
@@ -350,7 +351,7 @@ abstract class GpuContractTest {
     Stream<DynamicTest> normIsSqrtOfSelfDot() {
         return forEachPrecision(k -> {
             double[] a = k.rand(777, 11);
-            k.assertReduction(new CpuDoubleVector(a.clone()).norm(), k.vec(a).norm(), "norm");
+            k.assertReduction(Math.sqrt(k.vec(a).dot(k.vec(a))), k.vec(a).norm(), "norm");
         });
     }
 

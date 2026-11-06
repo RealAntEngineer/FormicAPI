@@ -1,0 +1,86 @@
+%! Author = RealAntEngineer
+%! Date = 05/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through content.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Thermodynamic processes}
+
+    \code{FullTableBased} also holds the processes that move a \code{SpecificRealGasState} from one state to another. They are the operations of a machine: a turbine (isentropic expansion), a compressor or pump (isentropic compression), a heat exchanger (isobaric transfer) and a mixer. All are static, take a state and return a new one; no state is modified. They work on a unit mass: the heat is a specific heat in J/kg, and the amounts of a mix are weights.
+
+    \section{Isentropic change}
+
+    \code{isentropicExpansion(initial, factor)} lowers the pressure to $P_1/\text{factor}$ and \code{isentropicCompression(initial, factor)} raises it to $P_1\cdot\text{factor}$; both keep the entropy of the initial state and return the state there. This is the reversible adiabatic change, the ideal one: the real efficiency of a machine is not part of it. Both call one private method, \code{isentropicPressureChange(P1, sTarget, P2)}, which has to find the enthalpy $h$ with
+    \begin{equation}
+        s(P_2,h) = s_{\text{target}}.
+    \end{equation}
+    The method starts from the table that gives $h$ from $(s,P)$ directly, \code{getH(P2, s)}, and then corrects that value with Newton's method on the table of $s(h,P)$. At each iteration
+    \begin{align}
+        f &= s(P_2,h_k) - s_{\text{target}}, &
+        f' &\approx \frac{s(P_2,h_k+\varepsilon)-s(P_2,h_k)}{\varepsilon}, \\
+        h_{k+1} &= h_k - \frac{f}{f'} , \notag
+    \end{align}
+    with the following constants:
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Constant & Value & Role \\
+            \midrule
+            \code{TOL} & $0.1$ & stop when $\lvert f\rvert < 0.1$, an absolute difference of entropy \\
+            \code{MAX_ITER} & $20$ & iteration limit \\
+            \code{EPS} & $10^{-4}P_1$ & step of the derivative, added to the enthalpy \\
+            derivative guard & $10^{-8}$ & stop when $\lvert f'\rvert < 10^{-8}$ \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The constants of the isentropic solve.}
+        \label{tab:isentropic}
+    \end{table}
+    The result is built from the last $h$: the temperature, the quality and the entropy are read at $(P_2,h)$, and the state is returned with all of them set, so no lookup is repeated later. The entropy of the initial state is read with its lazy accessor, so an initial state that has no entropy costs one table lookup.
+
+    \paragraph{Remarks.}
+    \begin{itemize}
+        \item The method does not tell whether it converged. After $20$ iterations, or after the derivative guard, the last $h$ is returned as is. The guard is a break, not an error.
+        \item The step $\varepsilon$ is proportional to the \emph{initial pressure} $P_1$ and added to an \emph{enthalpy}. At $P_1=10^5$~Pa it is $10$~J/kg, which is a reasonable step; at $10^7$~Pa it is $1000$~J/kg, and at a low pressure it can be much smaller than the grid of the table, so that the difference quotient measures the interpolation, not the physics. The scale of the quantity and the one of the pressure are unrelated. \todo{choose $\varepsilon$ from the enthalpy (for instance relative to $h$, or to the spacing of the table)}
+        \item The tolerance is absolute and in the unit of the entropy table. In J/(kg$\cdot$K), where liquid water is near $400$ and steam in the thousands, $0.1$ is a fine tolerance (coarser than the rounding of a float there). If the table were in kJ/(kg$\cdot$K), with values from $0$ to about $10$, $0.1$ would be accepted by the first guess and Newton's method would never correct it. \todo{state the unit of the entropy table and make the tolerance relative}
+        \item Newton's method on a piecewise-bilinear table can step across a cell border where the slope changes, and across the dome, where $s(h)$ has a kink; the starting value from the direct table keeps it close, which is why a few iterations suffice in practice. \todo{test an expansion that ends inside the dome}
+    \end{itemize}
+
+    \section{Isobaric transfer}
+
+    \code{isobaricTransfer(state, q)} adds a specific heat $q$ in J/kg at constant pressure: $h' = h + q$, with $P$ unchanged. A negative $q$ removes heat. The new temperature, entropy and quality are read at $(P,h')$ and returned in the new state. A heat of exactly $0$ returns the same object without a lookup. Nothing is checked: a very large $q$ gives whatever the tables return (extrapolated, clamped or the fallback of the table).
+
+    \section{Mixing}
+
+    \code{mix(first, n_1, second, n_2)} mixes two flows of weights $n_1$ and $n_2$. If one weight is $0$ the other state is returned as is (the same object, not a copy). Otherwise the pressure and the enthalpy are the weighted means
+    \begin{equation}
+        P = \frac{n_1P_1+n_2P_2}{n_1+n_2}, \qquad h = \frac{n_1h_1+n_2h_2}{n_1+n_2},
+    \end{equation}
+    and the state at $(P,h)$ is returned with $T$, $s$ and $x$ read from the tables. The enthalpy mean is the energy balance of an adiabatic mixer if the weights are masses. The pressure mean is a modelling choice: two streams at different pressures do not mix like that in a real mixer, they would first have to be brought to a common pressure.
+
+    A final check protects the game from a table error: the default state is returned if the temperature of \emph{either input} is \code{NaN} or above $20\,000$~K. The check is on the inputs, not on the result, and it is made after the result was built. A mix whose own temperature is \code{NaN} is therefore returned. \todo{test the mixed state instead, and skip the lookups when an input is invalid}
+
+    The source also carries a note (``it seems to not be working when the amounts are too low'') and the old, commented-out computation of a mean quality. A weight that is very small compared with the other adds a term below the precision of a float in the sums, and that case is not handled. The weights must not be negative; this is not checked.
+
+    \section{Using the processes}
+
+    A turbine is the expansion of a state by a factor, with the work taken as the drop of enthalpy,
+    \begin{equation}
+        w = h_1 - h_2 \qquad (\text{J/kg}),
+    \end{equation}
+    where $h_2$ is the enthalpy of the returned state; this is the work of the ideal machine, and a real one is a fraction of it. A compression is the same with $h_2-h_1$ as the work to supply. A heat exchanger is \code{isobaricTransfer}. The processes can be chained, each one taking the state the previous one returned.
+    \begin{lstlisting}
+SpecificRealGasState steam = new SpecificRealGasState(
+        8_000_000f, 3_300_000f, null, null, null);        // 80 bar, hot steam: P, h, the rest is lazy
+SpecificRealGasState out   = FullTableBased.isentropicExpansion(steam, 40f);   // down to 2 bar
+float work = steam.specificEnthalpy() - out.specificEnthalpy();               // J/kg
+    \end{lstlisting}
+    The example reads $P$ and $h$ in pascals and joules per kilogram, as in the rest of the package. The values $3.3\cdot10^6$~J/kg at $8$~MPa describe superheated steam at roughly $450$~\textdegree C.
+
+    \paragraph{Tests.} \todo{no test of this package is part of the archive. A natural one for the isentropic change is to expand and then compress by the same factor and recover the initial state to the tolerance, which would also expose the step $\varepsilon$; the table pipeline is better tested on a small table built with \code{populate}}
+
+\end{document}

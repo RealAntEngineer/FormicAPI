@@ -1,0 +1,124 @@
+%! Author = RealAntEngineer
+%! Date = 30/10/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \subsection{Cpu}
+
+    The CPU backend provides the reference implementation of the operator interfaces and an optional shared execution service for operations that benefit from data parallelism. Its design is deliberately simpler than the GPU backend: numerical data remains in ordinary Java primitive arrays, and a computation is expressed as a serial loop or as a task over contiguous index ranges. No device transfer or kernel compilation is involved.
+
+    \paragraph{Architecture and ownership.}
+    \code{CpuExecutable} is the common base class for the CPU data structures. It contains an optional, nullable reference to a \code{CpuExecutor}, set through \code{setExecutor}. An object without an executor runs its supported operations serially. Attaching an executor does not move or copy its data: the vectors, matrices and tensors continue to own their primitive arrays on the host. Objects can share one executor, which is generally preferable to creating a separate worker set for every object.
+
+    \code{CpuExecutor} implements \code{BackendExecutor} and \code{AutoCloseable}. It owns a fixed number of worker threads and one dispatcher thread. The dispatcher takes submitted jobs from a concurrent queue in submission order; workers execute the current job's assigned range. Calls are synchronous from the caller's point of view: the calling thread waits until the job has completed and, for reductions or accumulations, until its result has been combined. The computation itself runs on the workers. Multiple caller threads may share an executor, but their jobs are serialized by the single dispatcher rather than dispatched concurrently as independent jobs.
+
+    \paragraph{Job model and range partitioning.}
+    Every dispatch is represented by a job. A job defines the work performed by a worker over a half-open interval $[\mathit{start},\mathit{end})$ and the combination step, if any, performed after all workers finish. For a problem of size $N$ and $P$ workers, the executor uses a fixed contiguous partition with chunk size
+    \begin{equation}
+        C = \left\lceil \frac{N}{P} \right\rceil,
+        \qquad
+        I_p = [pC,\,\min(N,(p+1)C)).
+    \end{equation}
+    Empty ranges are skipped. This partition is simple and gives each worker one contiguous region, which is suitable for the array-oriented loops used throughout the backend. It is not a work-stealing scheduler: a worker that finishes its range does not take work from another worker.
+
+    The executor exposes four task forms:
+    \begin{description}
+        \item[\code{parallelFor(size, task)}] Runs a range task for each non-empty worker interval. It is intended for independent writes, such as applying an element-wise vector operation or evaluating separate matrix rows.
+        \item[\code{parallelReduceDouble(size, task)}] Runs a double-valued partial reduction per worker, then adds the partial results on the dispatcher thread.
+        \item[\code{parallelReduceFloat(size, task)}] The corresponding float reduction, with float partial results and a float final sum.
+        \item[\code{parallelForAccumulate(size, output, task)}] Gives each worker a private accumulation array and combines those arrays into the output after the parallel phase. This is intended for scatter operations where different input elements can contribute to the same output index.
+    \end{description}
+
+    The reduction methods return zero for a non-positive size, and the range and accumulation methods do no work for a non-positive size. The final reduction is a sum of the per-worker partial values. Since the grouping of floating-point additions differs from a serial left-to-right loop, a parallel reduction can differ slightly in its last bits even when the mathematical operation is unchanged.
+
+    \paragraph{Worker lifecycle and dispatch overhead.}
+    Workers are persistent for the lifetime of the executor; dispatch does not create new threads. To reduce latency between successive jobs, the dispatcher, workers and waiting callers briefly busy-spin, then park when idle. The default spin interval is \code{DEFAULT_SPIN_NANOS} ($20\,\mu\mathrm{s}$) and can be changed with \code{setSpinNanos}. This trades a small amount of CPU activity during short idle periods for lower wake-up latency. Setting the interval to zero parks immediately.
+
+    Parallel execution is not automatically beneficial. The executor exposes \code{DEFAULT_PARALLEL_THRESHOLD} (4096), \code{getParallelThreshold()}, \code{setParallelThreshold(...)} and \code{shouldUseParallel(size)}. The threshold is a workload heuristic, not a hardware guarantee: the crossover depends on processor, memory bandwidth, worker count and the cost of the operation. The static \code{calibrateThreshold(threads)} method measures serial and parallel range loops over a set of candidate sizes and returns the first candidate at which parallel execution wins (or the largest candidate if it never wins during the sweep). The overload accepting candidate sizes allows a caller to choose the sweep. Calibration is best treated as a machine- and workload-specific starting point, not a permanent universal optimum. An executor is created with a worker count, \code{new CpuExecutor(threads)}, or with a worker count and a threshold, \code{new CpuExecutor(threads, threshold)}; the tests use a very small threshold so that tiny systems still take the parallel path.
+
+    The executor's \code{parallelFor} methods always perform a dispatch; the decision to stay serial is made by the data structure before calling them. Most vector operations use \code{shouldUseParallel}, while the padded matrix and tensor implementations compare their row/equation count with \code{getParallelThreshold()} directly. Code using the executor should therefore apply the threshold at the call site rather than assume that every executor method silently falls back to a serial loop.
+
+    \paragraph{Avoiding write races: accumulation.}
+    A range task is safe when workers write to disjoint output locations. A transpose sparse-matrix product is different: several matrix rows can contain entries for the same output column, so parallel row processing would race if every worker updated the shared result array directly. \code{parallelForAccumulate} avoids atomics by allocating one private double array per worker. Each worker writes only to its own array during the parallel phase. Once all workers finish, a second parallel range job folds the private arrays into the caller's output and resets the scratch entries to zero. The scratch arrays are retained and reused across calls when the output length is unchanged. This removes contention during the scatter phase, at the cost of $O(PM)$ scratch storage and clearing/folding work for an output of length $M$, even if relatively few entries are touched.
+
+    \paragraph{CPU data structures.}
+    The concrete implementations present in the backend are summarised in table~\ref{tab:cpu-classes}.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.2}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{3.0cm}X@{}}
+            \toprule
+            Class & Interface & Storage and role \\
+            \midrule
+            \code{CpuDoubleVector} & \code{RealVector} & Double-precision primitive array; vector arithmetic and reductions. \\
+            \code{CpuFloatVector} & \code{RealVector} & Float-precision primitive array with the real-vector interface. \\
+            \code{CpuIntegerVector} & \code{IntegerVector} & 32-bit integer primitive array. \\
+            \code{CpuBooleanVector} & \code{BooleanVector} & Boolean primitive array. \\
+            \code{CpuPaddedCSRMatrixD} & \code{MutableMatrix} & Double-precision sparse matrix with a fixed number of storage slots per row. \\
+            \code{CpuPaddedCSR3TensorD} & \code{GeneralOperator} & Fixed-capacity quadratic polynomial operator. \\
+            \code{CpuPaddedCSRTensorD} & --- & Fixed-capacity polynomial operator of configurable order. \\
+            \bottomrule
+        \end{tabularx}
+        \caption{CPU backend implementations present in the source tree.}
+        \label{tab:cpu-classes}
+    \end{table}
+
+    The vector classes use primitive arrays rather than boxed values. The double and float real-vector implementations contain parallel paths for element-wise arithmetic, indexed operations, dot products and reductions; the float implementation mirrors the double implementation while retaining float storage and float partial sums. Integer-vector operations are currently serial. Boolean-vector operations are also mostly serial, with parallel indexed gather when an executor is attached and the input size crosses the threshold. The implementation deliberately leaves operations such as \code{System.arraycopy} and \code{Arrays.fill} serial: these are already highly optimised JVM intrinsics and splitting them among workers is not expected to improve their throughput.
+
+    \paragraph{Sparse matrix execution.}
+    \code{CpuPaddedCSRMatrixD} stores a fixed number $q$ of slots per row in flat value and column-index arrays. For row $i$, slot $k$ is stored at $iq+k$; unused slots are zero-valued. Matrix-vector multiplication assigns complete rows to workers, so each worker writes distinct result entries and no synchronisation is needed. The transposed product instead uses the private-buffer accumulation described above, because multiple rows may contribute to the same output column. The current CPU matrix implementation is double precision; the source tree also contains standalone padded CSR matrix representations outside this backend.
+
+    \paragraph{Polynomial tensor execution.}
+    \code{CpuPaddedCSR3TensorD} stores a fixed number of quadratic terms per equation. Each term contains a coefficient and two variable indices. \code{CpuPaddedCSRTensorD} generalises the representation to a configurable polynomial order, storing the variable indices for each term. Evaluation assigns equations to workers, so each worker writes a disjoint range of result entries. The Jacobian--vector product follows the same equation-wise partition: the input vector and direction are read-only, and each equation's output is written once. As with the matrix, small equation counts use a serial range loop and larger ones use the attached executor.
+
+    \paragraph{Numerical and memory considerations.}
+    The CPU backend is the reference path against which accelerated implementations can be compared, but parallel execution is not necessarily bitwise identical to serial execution for reductions because floating-point addition is not associative. Range-based element-wise operations preserve the per-element arithmetic order. The accumulation strategy also has a defined two-phase structure, although the order in which worker-local sums are folded differs from a serial scatter order.
+
+    Vector constructors that accept primitive arrays retain the supplied array rather than making an unconditional defensive copy, and the \code{array()} accessors expose the backing storage. Callers should therefore treat those arrays as shared mutable state: external mutation is visible to the vector, and concurrent mutation while an operation is running is not made safe by the executor. The executor synchronises job dispatch and completion, not arbitrary access to data structures from application threads.
+
+    \paragraph{Lifecycle and typical use.}
+    The executor owns long-lived worker and dispatcher threads and should be closed when the application no longer needs it. It implements \code{AutoCloseable}, so try-with-resources is the preferred pattern (the benchmarks also call \code{shutdown()} directly). Shutdown is intended after callers have finished submitting work; it is not designed as a cancellation mechanism for concurrently active clients. Data structures do not own the executor and may share it, so the code that creates the executor should also own its lifetime.
+
+    \begin{lstlisting}
+try (CpuExecutor executor = new CpuExecutor(Runtime.getRuntime().availableProcessors())) {
+    CpuDoubleVector x = new CpuDoubleVector(values);
+    CpuDoubleVector y = new CpuDoubleVector(values.length);
+    x.setExecutor(executor);
+    y.setExecutor(executor);
+
+    x.axpy(2.0, y);           // serial or parallel according to the threshold
+    double product = x.dot(y);
+}
+    \end{lstlisting}
+
+    A single executor can be attached to several vectors and operators. The caller remains responsible for ensuring that the objects and their backing arrays are not mutated concurrently in ways that conflict with the operation being executed.
+
+    \paragraph{Comparison with the GPU backend.}
+    Both backends implement the same interfaces, so a solver does not know which one it runs on; table~\ref{tab:cpu-vs-gpu} lists what differs underneath.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            & CPU & GPU \\
+            \midrule
+            Data & primitive arrays on the host & device buffers, with a host mirror in the matrices and tensors \\
+            Execution & synchronous: a call returns when the result is ready & asynchronous: a call returns once the work is submitted, ordered per buffer \\
+            Transposed product & private accumulation array per worker, folded afterwards & atomic scatter, or a gather through a cached column index \\
+            Reproducibility & row-wise products are bit-identical to the serial loop; sums over several workers can differ in the last bits & the gather is reproducible; the atomic scatter is not \\
+            Precision & double, with float vectors & double and float classes with the same interface \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The CPU and GPU backends side by side.}
+        \label{tab:cpu-vs-gpu}
+    \end{table}
+
+    \paragraph{Tests.}
+    \code{ParallelCpuTest} runs the same random 7-point-stencil matrix ($64^3$ rows) through the serial reference \code{PaddedCSRMatrixD} and through \code{CpuPaddedCSRMatrixD} on a four-worker executor. The matrix--vector product is compared with a tolerance of exactly zero: each row is summed in the same order, so the parallel result must be bit-identical. The transposed product is compared with a tolerance of $10^{-9}$ because the order of the accumulation differs; that test is currently commented out and should be re-enabled. The CPU classes also serve as the reference in the GPU contract tests, where the executor is created with two workers and a threshold of 16 so that small systems exercise the parallel path.
+
+\end{document}

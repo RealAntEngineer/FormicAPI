@@ -1,0 +1,34 @@
+%! Author = RealAntEngineer
+%! Date = 30/10/2026
+
+% Preamble: shared with main.tex (compile this file alone or through main.tex)
+\documentclass[../main.tex]{subfiles}
+
+% Document
+\begin{document}
+
+    % the table of contents lives in main.tex; keep one when this file is compiled on its own
+
+    %\localtableofcontents
+
+    % One file per chapter, in foundation/math/. \subfile resolves a path relative to the file that
+    % contains it (operators.tex pulls in gpu.tex and cpu.tex), whichever file is compiled.
+    \subpart{Math}
+
+    \subfile{math/operators}
+
+    \subfile{math/solvers}
+
+    \subfile{math/data}
+
+    \subfile{math/distributions}
+
+    \subfile{math/lagrangian}
+
+    % Units and Plotting are parts of their own: each file opens with \part.
+    %\subpart{Misc}
+    \subfile{units/units}
+
+    \subfile{plotting/plotting}
+
+\end{document}

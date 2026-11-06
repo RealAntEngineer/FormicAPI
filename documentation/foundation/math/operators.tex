@@ -1,0 +1,30 @@
+%! Author = RealAntEngineer
+%! Date = 30/10/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Operators}
+
+    The operator package contains the classes for matrical operations like vectors, matrix and all the library for hardware acceleration
+
+    \section{Linear vs NonLinear}
+
+    here is the packages defining the default cpu serial implementations of matrices and polynomial operators
+
+    \section{Vector}
+
+    Interfaces for Integer and Real vectors. There is no generic Vector class on purpose, it would force the use of the wrapper and an array of Objects isn't contious in memory + it adds a pointer so it makes it 4 bytes heavier per elements. It would also create a lot of allocation and grabage collector pressure for no reason. it also breaks cache locality.
+
+
+    \section{Backend}
+
+    where the library for cpu multithreading and gpu acceleration is defined.
+
+    \subfile{gpu}
+
+    \subfile{cpu}
+
+\end{document}

@@ -1,0 +1,69 @@
+%! Author = RealAntEngineer
+%! Date = 05/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \subpart{Plotting}
+
+    \chapter{The SimplePlot interface}
+
+    Plots are made to check data, not to be shown in the game: they write an image file, with the points of one or more series. The drawing is done by \code{SimplePlot} of the package \code{foundation.plotting}, whose source is not in the archive. What follows describes the interface as the code uses it, and the one client of it that is present, the \code{Plotting} class of the thermodynamic utilities, which draws lines of constant entropy of the water tables. \todo{document \code{SimplePlot} itself: how a figure is rendered (an image library or a hand-written rasteriser), the axes, the legend, the colours and where \code{save} writes}
+
+    A plot is built with chained calls and written once. The calls used by the code are given in table~\ref{tab:simpleplot}.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Call & Effect \\
+            \midrule
+            \code{new SimplePlot()} & an empty plot \\
+            \code{title(String)} & the title \\
+            \code{xlabel(String)}, \code{ylabel(String)} & the axis labels \\
+            \code{yLog(boolean)} & a logarithmic vertical axis \\
+            \code{width(int)}, \code{height(int)} & the size of the image, in pixels \\
+            \code{addSeries(name, xs, ys)} & one named curve, from two \code{List<Double>} of the same length \\
+            \code{save(String)} & writes the image to the given file name \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The part of \code{SimplePlot} used in the archive.}
+        \label{tab:simpleplot}
+    \end{table}
+    A series is given as two lists, $x$ then $y$, so the data is first collected into \code{ArrayList<Double>} and the points are boxed. This is fine for the few hundred points of a check, and not meant for large data sets.
+
+    \chapter{Isentropes of the water tables}
+
+    The \code{Plotting} class is marked client-only (\code{@OnlyIn(Dist.CLIENT)}). It has two methods, which draw one curve of constant specific entropy $s$ per value of an array, over a range of pressure:
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Method & Horizontal axis & Vertical axis \\
+            \midrule
+            \code{plotIsentropesPH(name, entropies, pMin, pMax)} & enthalpy, J/kg & pressure, Pa (log) \\
+            \code{plotIsentropesPT(name, entropies, pMin, pMax)} & temperature, K & pressure, Pa (log) \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The plots of the \code{Plotting} class. \code{name} is the title; the figures are $800\times 600$ and are saved as \code{isentropes_ph.png} and \code{isentropes_pt.png}.}
+        \label{tab:plotting}
+    \end{table}
+    For each $s$ the pressure is swept from \code{pMin} upwards by a constant factor, $p \leftarrow 1.01\,p$, while $p \le \texttt{pMax}$, so the points are evenly spaced on the logarithmic axis, about $100\ln(p_{\max}/p_{\min})$ of them (some $925$ for $10^{3}$ to $10^{7}$~Pa). At each point the enthalpy comes from the table of entropy and pressure (\code{FullTableBased.getH}); for the $p$--$T$ plot the temperature is then read from it. A point that gives an exception or a value that is not finite is skipped without a message, and the series is named \code{s=...} with two decimals of the entropy. The saturation curve that was meant to be drawn on the $p$--$T$ plot is present in the source as a comment, as the equation of state it called is not in the archive.
+
+    \paragraph{Known defects.}
+    \begin{itemize}
+        \item The $p$--$T$ plot calls \code{getT(getH(p, s), p)}, but \code{getT} takes the pressure first, then the enthalpy (\code{getT(P, H)}). The two arguments are swapped, so the temperature table is queried with the enthalpy as a pressure and the pressure as an enthalpy. This is read from the signatures, not run, as it needs the tables. \todo{swap the arguments to \code{getT(p, getH(p, s))}}
+        \item The sweep multiplies by $1.01$, so with \code{pMin} equal to $0$ or negative the loop never ends. The pressure must be positive.
+        \item The entropy label is written \code{kJ/kg·K}, while the enthalpy axis is in J/kg and the default entropy of the table code is $350$, a number of the size of a few hundred in J/(kg$\cdot$K) for liquid water. The label is probably wrong by a factor $1000$. \todo{check the unit of the entropy table and fix the label}
+        \item The file name is fixed, so each call replaces the previous image, and the path is relative. \todo{where the file ends up depends on \code{SimplePlot.save}}
+        \item If a table is not loaded, \code{FullTableBased} does not throw but logs a warning and returns a constant (see the chapter on equations of state), so the plot is a flat line and the log receives a warning at every point, some hundreds per curve.
+    \end{itemize}
+
+    \paragraph{Tests.} \todo{no test of this package is part of the archive}
+
+\end{document}

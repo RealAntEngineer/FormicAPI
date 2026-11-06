@@ -1,0 +1,96 @@
+%! Author = RealAntEngineer
+%! Date = 30/10/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Lagrangian particles}
+
+    The \code{math.lagrangian} package moves point particles through a velocity field. It is built on the vectors of the operator package and, like the solvers, does not know which backend they run on. It has three parts: \code{ParticleSystem} stores the particles, \code{VelocityResampler} is the callback that reads a velocity for them, and \code{RK2Advector} advances them in time. Nothing in the package knows a grid, a boundary condition or a force law; the caller supplies those as a transfer matrix, a callback and a force vector, in the same way a caller builds a \code{Matrix} against a set of vectors for a solver.
+
+    \section{Particle storage}
+
+    A \code{ParticleSystem} of dimension $d$ (\code{dim}) holds its data as parallel vectors, one entry per particle:
+    \begin{itemize}
+        \item \code{position(axis)}, \code{velocity(axis)}, \code{force(axis)}: $d$ \code{RealVector}s each, one per spatial axis;
+        \item \code{mass()}: one \code{RealVector};
+        \item the liveness flag, one \code{BooleanVector}.
+    \end{itemize}
+    This is the structure-of-arrays layout that the vector kernels want: each field is one contiguous vector, and an operation over all particles is one vector operation. The constructor receives two factories, a \code{Supplier<RealVector>} and a \code{Supplier<BooleanVector>}, so the backend is the caller's choice (CPU vectors with an executor, or GPU vectors with theirs). The $3d+1$ real vectors and the boolean one are kept at the same size. The active particles occupy the slots $[0,\texttt{count})$. The \code{force} vectors are an accumulator: the caller fills them each step with whatever physics it needs, and \code{clearForces()} zeroes them.
+
+    \paragraph{Spawning.} \code{spawn()} appends one particle, marks it alive and returns its index; the caller then fills position, velocity, force and mass. \code{ensureCapacity(n)} resizes every vector to at least $n$ slots. Two points need care. The slot of a new particle is not cleared: when it reuses spare capacity it can still hold the values of a former particle (the vectors only guarantee zero fill when they allocate), so \emph{every} field must be written, including force and mass. And capacity grows one slot at a time, which reallocates and copies all vectors on every spawn that exceeds the current allocation, so creating $N$ particles one by one costs $O(N^2)$ copying. Calling \code{ensureCapacity(N)} before the loop avoids it.
+
+    \paragraph{Killing and compaction.} \code{kill(i)} clears the liveness flag of particle $i$ and moves nothing, so any number of particles can be killed during a step at the cost of one boolean write each. The slots are reclaimed by one call to \code{compact(scratch)}, to be made last in the step, once all the kills are issued. \code{scratch} is a \code{WorkingBuffer} of at least one \code{IntegerVector}, which holds a permutation; the method resizes it itself.
+
+    The method has two phases. In the first, a permutation $\pi$ of the original indices is built with a swap-with-last pass over the liveness flags alone: scanning $i$ upwards, a dead entry is swapped with the entry at the current end $e$ (initially $\mathit{count}-1$) and $e$ decreases, a live one advances $i$. When $i>e$ the first $i$ entries of $\pi$ are the survivors. In the second phase every field is moved by one batched \code{gather}, $\mathit{field}_i \leftarrow \mathit{field}_{\pi(i)}$, and all vectors are resized to the new count. The point of the split is that the expensive part, moving the payload, is a single vector operation per field and can run in parallel or on the device, while the permutation needs only the cheap flags.
+
+    Two properties of the result follow from the construction:
+    \begin{itemize}
+        \item The order of the survivors is not preserved: killing particle $0$ among six moves the last one into its slot. A caller that stored an index of a particle across a compaction must not rely on it.
+        \item A gather of a vector into itself is only safe for some permutations. Here every $\pi(i)\ge i$, since the entries from $i$ to $e$ only ever hold original indices not smaller than $i$, which is the condition under which the CPU gather accepts to run in place (it checks it, runs serially, and refuses any permutation where neither $\pi(i)\ge i$ nor $\pi(i)\le i$ holds). The GPU gather works for any permutation, because when source and destination are the same buffer it gathers into a temporary buffer first and copies back.
+    \end{itemize}
+    The permutation is built on the host with element accessors, one \code{get}/\code{set} per particle. With CPU vectors this is a loop over a Java array. With GPU vectors each access is a transfer of a single element, so this phase is likely to dominate the cost of a compaction there; this has not been measured. \todo{measure \code{compact} on the GPU backend; if it is slow, build the permutation with a scan on the device}
+
+    \paragraph{Known defect in \code{compact}.} The element setters of the vectors take the value first, \code{set(value, index)}, as in \code{alive.set(true, idx)}. The two swaps of the permutation are written the other way round, \code{perm.set(last, perm.get(i))} and \code{perm.set(i, tmp)}, which store at a position given by a value. When the entries involved are still at their original place the two readings coincide, so some patterns happen to work (one kill, or two neighbouring ones), but once an earlier swap has moved entries the survivors can be wrong. In a check on a stand-in for the vectors with the same \code{set(value, index)} semantics, $950$ of $2000$ random kill patterns ($2$ to $11$ particles, each killed with probability $\tfrac12$) returned the wrong set of survivors, for example particles $\{1,3\}$ expected and none returned when $0,2,4,5$ were killed among six. Writing the swap as
+    \begin{lstlisting}
+int tmp = perm.get(last);
+perm.set(perm.get(i), last);
+perm.set(tmp, i);
+    \end{lstlisting}
+    gave the right survivors in all $2000$ cases. \todo{fix the argument order in \code{ParticleSystem.compact}, add a test with several kills (for instance killing $0$, $3$ and $5$ among six, which leaves no survivor with the present code), then delete this paragraph}
+
+    \section{Velocity callback}
+
+    \code{VelocityResampler} is a one-method interface, \code{updateVelocity(ParticleSystem)}. It reads \code{position(*)} and writes \code{velocity(*)}: ``given where the particles are now, what is the field velocity there''. The typical implementation is a grid-to-particle transfer, $v_d = W(x)\,u_d$ for each axis $d$, where $W$ is a matrix of interpolation weights (bilinear, B-spline, \dots) built from the current positions and $u_d$ is a component of a grid velocity. The layout of the grid, the treatment of obstacles and the choice of weights are the business of the implementation.
+
+    \section{Midpoint advection}
+
+    \code{RK2Advector.step(particles, resampler, dt, subSteps, scratch)} advances the positions by $\Delta t$ in \code{subSteps} equal sub-steps of size $h=\Delta t/\texttt{subSteps}$, with the midpoint method applied to all axes at once. The resampler may be \code{null}, for a particle system with no field. The scratch buffer must hold at least $3d$ real vectors, otherwise \code{IllegalArgumentException} is thrown: $d$ for the saved start position, $d$ for $k_1$ and $d$ for the acceleration. They are resized to the particle count inside the call, and nothing is allocated per step.
+
+    \paragraph{One sub-step.} Let $a = F/m$ be the acceleration of a particle, read from the force and mass vectors. An \emph{evaluation} is the pair of operations: refresh the velocity from the resampler (if there is one), then add $h\,a$ to the velocity. A sub-step is two evaluations:
+    \begin{align}
+        &\text{evaluation at } x_n: \quad k_1 = v(x_n),   &x_{\mathrm{mid}} &= x_n + \tfrac{h}{2}\,k_1, \\
+        &\text{evaluation at } x_{\mathrm{mid}}: \quad k_2 = v(x_{\mathrm{mid}}), &x_{n+1} &= x_n + h\,k_2,
+    \end{align}
+    where $v(\cdot)$ is the velocity vector after the evaluation. The force is read again at each of the two evaluations, so a position-dependent force must be refreshed by the caller between them (in the resampler, for instance); a force constant over the step is simply added twice. After the call \code{velocity(*)} holds $k_2$. The positions are not wrapped or limited: particles that leave the domain, hit an obstacle or reach a boundary are for the caller to handle, usually with \code{kill} and \code{compact}.
+
+    \paragraph{What the velocity does over a step.} The documentation of the class describes the force as integrated by symplectic Euler, $v \mathrel{+}= h\,F/m$, once per sub-step. The code adds it at \emph{each of the two evaluations}, and the two cases of use behave differently:
+    \begin{description}
+        \item[With a resampler] each evaluation overwrites the velocity with the field value first, so the force only adds a one-off kick of $h\,a$ on top of the field, which is not carried to the next sub-step. In a check with a uniform field $v=1$, $F=2$, $m=1$ and $100$ sub-steps the final velocity was $1.02$ against $1$ for the field alone. A force does not accelerate the particles in this mode; it perturbs the field velocity by an amount of order $h$.
+        \item[Without a resampler] the velocity is never overwritten, so the force accumulates, but twice per sub-step: $v_{n+1}=v_n+2h\,a$, where the exact change is $h\,a$. In a check with $F=2$, $m=1$, $\Delta t=1$ and $100$ sub-steps the velocity ended at $4.0$ against the exact $2.0$ and the position at $2.02$ against $1.0$ (it is as if the force were doubled).
+    \end{description}
+    \todo{decide the intended semantics. For a standalone particle system with force and no field the force is integrated twice per sub-step; for a field plus force the force does not accumulate. A midpoint scheme for $\dot v = a$ would apply $h\,a$ once per sub-step and use $v_n+\tfrac h2 a$ at the midpoint}
+
+    \paragraph{Mass.} The acceleration is the element-wise quotient \code{force.divide(mass)}. The comment on the class asks for the force of a particle to be left at zero when it has no mass, so that its force is not integrated. On the CPU the division is plain floating point, so $0/0$ is \code{NaN}: such a massless tracer receives a \code{NaN} velocity and position at the first step (observed in a check with $m=0$, $F=0$). A zero-mass particle therefore cannot go through \code{step} at all at present, with or without a resampler. \todo{either skip the force term when $m=0$ or document that every particle needs a positive mass; tracers may simply be given a mass of $1$ and a zero force}
+
+    \paragraph{Cost.} Each sub-step makes two velocity refreshes, two divisions and a handful of \code{axpy} and \code{copy} calls per axis: all of them single vector operations, executed by the backend of the vectors. The division is made even when all the forces are zero.
+
+    \section{Typical use}
+
+    \begin{lstlisting}
+ParticleSystem ps = new ParticleSystem(2,
+        () -> new CpuDoubleVector(0), () -> new CpuBooleanVector(0));
+WorkingBuffer<RealVector> rk = new WorkingBuffer<>(3 * ps.dim(), () -> new CpuDoubleVector(0));
+WorkingBuffer<IntegerVector> perm = new WorkingBuffer<>(1, () -> new CpuIntegerVector(0));
+
+ps.ensureCapacity(1000);                    // avoid growing one slot at a time
+for (int k = 0; k < 1000; k++) {
+    int i = ps.spawn();
+    ps.position(0).set(x[k], i);  ps.position(1).set(y[k], i);
+    ps.velocity(0).set(0.0, i);   ps.velocity(1).set(0.0, i);
+    ps.force(0).set(0.0, i);      ps.force(1).set(0.0, i);
+    ps.mass().set(1.0, i);
+}
+
+VelocityResampler g2p = p -> { /* apply the transfer matrix to the grid velocity */ };
+RK2Advector.step(ps, g2p, dt, 4, rk);       // 4 sub-steps
+// ... ps.kill(i) for particles that left the domain ...
+ps.compact(perm);                           // last in the step
+    \end{lstlisting}
+    The \code{set} calls above write one element at a time and are meant for the set-up; per-step work on the whole system is done with vector operations, not loops over \code{set}.
+
+    \paragraph{Tests.} \todo{no test of this package is part of the archive. The cases that would have caught the points above: \code{compact} with several kills; \code{step} with a constant force and no resampler, against the exact $v=at$, $x=\tfrac12 at^2$; a massless tracer; the same system on the CPU and the GPU backend}
+
+\end{document}

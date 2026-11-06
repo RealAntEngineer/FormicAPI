@@ -1,0 +1,19 @@
+%! Author = RealAntEngineer
+%! Date = 05/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through content.tex / main.tex
+\documentclass[../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Data packs and synchronisation}
+
+    The water tables of the thermodynamics part (chapter \emph{Equations of state}) are data, not code, and everything that brings them into the game depends on Minecraft: the reload of data packs, the events of the server and the network packets. Their path from a data pack to the player has three steps.
+
+    \paragraph{Loading.} \code{TwoDSparceTabulatedFunctionJsonLoader} (the spelling is the one of the code) is a NeoForge reload listener for a folder of the data pack, \code{sparce_tabulated_functions}. Each instance is made for one file, such as \code{formicapi:water/hp_to_t}; when resources reload it looks for that entry, decodes \code{table} (a map from $x$ to a map from $y$ to the value) and \code{clamp}, and replaces its function. A file that fails to decode is logged as an error and the previous function is kept. \code{FormicAPI} registers the four loaders of \code{FullTableBased} on the \code{AddReloadListenerEvent}. The full tables with steps have a loader of their own for the folder \code{tabulated_functions}, and the polynomials one for \code{polynomial_2d} (JSON, and an NBT variant).
+
+    \paragraph{Synchronisation.} On a dedicated server the tables are read by the server, and the client gets them over the network instead of reading them itself. When a player logs in (\code{PlayerLoggedInEvent}, forwarded by \code{Event}), the server splits each table in chunks of about $1000$ samples (the \code{split} of the tabulated functions), sends a \code{ClearTablesPacket} that empties the four tables of the client, then one \code{SynchTablesPacket} per chunk, which carries the chunk as a tag and the \code{TableType} (\code{HP_T}, \code{HP_S}, \code{HP_X}, \code{SP_H}). The client merges each chunk into the table of that type, without overwriting what is there. The chunks are small, presumably to keep each packet small. On a local game (integrated server) nothing is sent: the data pack is read directly.
+
+    \paragraph{Generation.} \code{TwoDTabulatedFunctionProvider} is a data-generation provider that samples a function of two floats on a grid (\code{populate}) and writes it as JSON under \code{data/<namespace>/tabulated_functions/}. It makes the \emph{full} table format, with steps, whereas \code{FullTableBased} reads the \emph{sparse} format from another folder, so the water tables are not made by this provider. The archive does not contain the data files nor the tool that makes them (the comments point at a Python script). \todo{describe how the water tables are produced, their source (a reference equation of state, IAPWS?) and their grid}
+
+\end{document}

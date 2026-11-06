@@ -8,12 +8,18 @@
 % Packages
 \usepackage{amsmath}
 \usepackage{amssymb}
+%\usepackage{etoc} % for local TOC
 \usepackage{booktabs}   % tables
 \usepackage{tabularx}
 \usepackage{tikz}       % the ordering figure in the GPU section
+
+\usepackage{titlesec}
+\usepackage{titletoc}
+\usepackage{titleps}
+
 \usetikzlibrary{arrows.meta, positioning, calc}
 
-% Chapters live in their own files. `subfiles` lets each of them also be compiled on its
+% Chapters live in their own files (foundation/foundation.tex lists the ones of the Math part). `subfiles` lets each of them also be compiled on its
 % own (it borrows this preamble) while \subfile{...} below pulls in only its body.
 \usepackage{subfiles}
 
@@ -49,11 +55,57 @@
 }
 \ExplSyntaxOff
 
+
+\titleformat{\part}[display]{\normalfont\Huge\bfseries}%
+{\partname~\thepart}{1pc}{\Huge\bfseries}
+
+\titleclass{\subpart}{page}[\part]
+
+\newcounter{subpart}
+
+\renewcommand{\thesubpart}{\Alph{subpart}}
+\newcommand{\subpartname}{Subpart}
+
+\titleformat{\subpart}[display]{\normalfont\Large\bfseries}%
+{\subpartname~\thesubpart}{1pc}{\Huge\bfseries}
+
+\titlespacing{\subpart}{0pt}{0pt}{0pt}
+
+\titlecontents{subpart}[0pt]{\addvspace{1pc}\normalfont\bfseries}%
+{\thecontentslabel\enspace ---\enspace\large}%
+{\normalfont\large\bfseries}{\hspace{2em plus 1fill}\large\contentspage}
+
+
+
+
+
+
 % Document
+\title{\textbf{FormicAPI}\\[0.8em]\large Technical documentation}
+\author{RealAntEngineer}
+\date{\today}
+
+
+%\makeatletter
+%\show
+%\l@subpart
+%\makeatother
+
 \begin{document}
 
-    \tableofcontents
+    % title page, then the front matter (table of contents) in roman numerals; the first chapter restarts at 1
+    \maketitle
+    %\pagenumbering{roman}
 
-    \subfile{foundation}
+    % All the parts appear after the second LaTeX pass (latexmk, or run pdflatex twice).
+    \tableofcontents
+    \clearpage
+    %\pagenumbering{arabic}
+
+    \part{Foundation}
+    \subfile{foundation/foundation}
+
+    \part{Content}
+    \subfile{content/content}
 
 \end{document}

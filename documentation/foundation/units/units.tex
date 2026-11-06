@@ -1,0 +1,99 @@
+%! Author = RealAntEngineer
+%! Date = 05/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \subpart{Units}
+
+    \chapter{Display units}
+
+    Quantities are computed and stored in one fixed unit and converted only when they are shown to a player. Three quantities have a display unit that the player can choose: temperature, pressure and radiation activity. This chapter covers the setting itself (the \code{UnitConfig} class), and the formatting code that reads it (\code{FormicApiLang}). The unit types, \code{IUnit}, \code{Temperature}, \code{Pressure} and \code{IrradiationFlux} of the package \code{foundation.units}, are used by this code but their sources are not in the archive, so what they contain is stated only as far as the callers show it. \todo{document the three enums once their sources are available: constants, symbols, the conversion formulas and the base unit of each}
+
+    A unit type is an \code{IUnit}, implemented by an enum whose constants are the units the player can pick. The callers use one method of it, \code{convert(float)}, which takes the value in the internal unit and returns it in the chosen one. The internal units are not stated in the units code, but the rest of the code gives them: the default fluid state is $101\,300$ pressure units and $112\,665$ enthalpy units, the plots label pressure in Pa and enthalpy in J/kg, and a temperature is clamped at $0$ when a state is built. So pressures are in pascals and temperatures in kelvin. \todo{confirm with the \code{convert} methods}
+
+    \begin{table}[ht]
+        \centering
+        \footnotesize
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Quantity & Unit type & Default & Config key \\
+            \midrule
+            temperature & \code{Temperature} & \code{CELSIUS} & \code{temperature} \\
+            pressure & \code{Pressure} & \code{ATMOSPHERES} & \code{pressure} \\
+            radiation activity & \code{IrradiationFlux} & \code{BECQUERELS} & \code{radiation_flux} \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The display units and their defaults.}
+        \label{tab:units}
+    \end{table}
+
+    \chapter{Configuration}
+
+    \code{UnitConfig} declares the three settings of table~\ref{tab:units} as enum options (\code{ConfigEnum}, from the Create library Catnip), each with a one-line comment (``unit used for temperature'', \dots). It is the section \code{units} of \code{FormicAPICfgCommon}, which has the name \code{formicapi.common}. \code{FormicAPIConfigs} builds the specification, registers it with the mod container as a \emph{common} configuration, that is a file read on both the client and the server, and forwards the load and reload events of NeoForge to the configuration so that the values follow edits of the file. The registration is made once, from the constructor of \code{FormicAPI}. The class keeps the configurations of each type in an \code{EnumMap}, so one common configuration is supported.
+
+    The setting only changes what is displayed: nothing in the archive reads it for a calculation. The client and the server may therefore use different units without any effect on the calculations.
+
+    \chapter{Formatting}
+
+    \code{FormicApiLang}, a subclass of the Catnip \code{Lang} helper, turns a value into a text component for tooltips and displays. Three methods read the configuration at each call:
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Method & Prefix text & Number \\
+            \midrule
+            \code{formatPressure(float)} & \code{P = } & converted, then given an SI prefix \\
+            \code{formatTemperature(float)} & \code{T = } & converted, plain \\
+            \code{formatRadiationFlux(float)} & \code{activity : } & converted, then given an SI prefix \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The formatting methods. The unit symbol is appended after the number.}
+        \label{tab:lang-format}
+    \end{table}
+    The labels are literal strings in the code, not translation keys, so they are not translated.
+
+    \paragraph{Unit symbol.} The symbol is looked up as a translation, with the key
+    \begin{equation*}
+        \texttt{units.}\langle\textit{type}\rangle\texttt{.symbol.}\langle\textit{constant}\rangle ,
+    \end{equation*}
+    where both parts are the lower-case names, for example \code{units.\allowbreak pressure.\allowbreak symbol.\allowbreak atmospheres}. The key is built from \code{getClass().getSimpleName()}, so it works for an enum whose constants have no body of their own; with a constant-specific body the class is anonymous, the simple name is empty, and the key is wrong. A unit that is not an enum has no symbol, and an empty text is used.
+
+    \paragraph{SI prefix.} \code{numberWithSymbol(d)} writes $d$ as a mantissa and a prefix. It takes the largest prefix factor $f$ in table~\ref{tab:prefixes} with $f \le |d|$, divides, and formats the mantissa with the number format of the game (\code{LangNumberFormat}). The prefix text is placed directly before the unit symbol, which gives \code{101.325 kPa}. The table holds the prefixes in steps of $10^3$ from $10^{-30}$ (quecto, \code{q}) to $10^{30}$ (quetta, \code{Q}), including the 2022 additions; hecto, deca, deci and centi are present in the source as comments and disabled.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.15}
+        \begin{tabular}{@{}cccccc@{}}
+            \toprule
+            factor & prefix & factor & prefix & factor & prefix \\
+            \midrule
+            $10^{30}$ & Q & $10^{9}$ & G & $10^{-12}$ & p \\
+            $10^{27}$ & R & $10^{6}$ & M & $10^{-15}$ & f \\
+            $10^{24}$ & Y & $10^{3}$ & k & $10^{-18}$ & a \\
+            $10^{21}$ & Z & $1$ & --- & $10^{-21}$ & z \\
+            $10^{18}$ & E & $10^{-3}$ & m & $10^{-24}$ & y \\
+            $10^{15}$ & P & $10^{-6}$ & \textmu & $10^{-27}$ & r \\
+            $10^{12}$ & T & $10^{-9}$ & n & $10^{-30}$ & q \\
+            \bottomrule
+        \end{tabular}
+        \caption{The prefix table of \code{FormicApiLang}.}
+        \label{tab:prefixes}
+    \end{table}
+    The rule has consequences that are worth knowing (checked by running the same table logic):
+    \begin{itemize}
+        \item The mantissa is in $[1,1000)$ except at the ends of the table and at $0$. A value of $0.5$ is written $500\,\text{m}$, not $0.5$: below $1$ the next prefix down is always used.
+        \item Zero has no floor entry, so the smallest prefix is used and $0$ is written \code{0 q}. A value below $10^{-30}$ is written with the same prefix and a mantissa below $1$ ($10^{-33}$ gives \code{0.001 q}), and one above $10^{30}$ with \code{Q} and a mantissa above $1000$.
+        \item The sign is kept in the mantissa ($-3200$ gives \code{-3.2 k}).
+        \item The prefix is applied to the converted value whatever the unit. For pressure in atmospheres a value of $0.5$ is shown as a number of milli-atmospheres, and any value above $1000$ as kilo-atmospheres.
+    \end{itemize}
+    \todo{decide whether pressure should use SI prefixes whatever its unit, and what zero should look like; the temperature is the only one printed without a prefix}
+
+    \paragraph{Tests.} \todo{no test of this code is part of the archive}
+
+\end{document}

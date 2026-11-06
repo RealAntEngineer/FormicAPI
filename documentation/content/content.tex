@@ -1,0 +1,22 @@
+%! Author = RealAntEngineer
+%! Date = 05/11/2026
+
+% Preamble: shared with main.tex (compile this file alone or through main.tex)
+\documentclass[../main.tex]{subfiles}
+
+% Document
+\begin{document}
+
+    % the table of contents lives in main.tex; keep one when this file is compiled on its own
+    %\localtableofcontents
+
+    % One file per chapter, in content/simulation/. The Simulation part opens here.
+    \part{Simulation}
+
+    \subfile{thermodynamics/states}
+
+    \subfile{thermodynamics/eos}
+
+    \subfile{thermodynamics/processes}
+
+\end{document}

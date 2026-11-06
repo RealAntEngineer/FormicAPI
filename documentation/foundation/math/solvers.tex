@@ -1,0 +1,101 @@
+%! Author = RealAntEngineer
+%! Date = 30/10/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Solvers}
+
+    The solvers turn the operators of the previous chapter into answers. They are matrix-free: a solver never looks inside a matrix, it only asks for products ($Ax$, and $A^{\top}x$ for least squares), so the same algorithm runs on any operator that provides them. The vector-based entry points are written against the \code{Matrix} and \code{RealVector} interfaces. The CPU and GPU benchmarks call the same \code{LeastSquare.solve} with CPU and with GPU objects. Array-based entry points take and return \code{double[]} and are meant for small systems and tests.
+
+    Table~\ref{tab:solvers} gives an overview. All iterative solvers take an iteration limit and a tolerance, and are warm-started: the initial guess is the vector given in, and a system that is already solved returns at once.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{3.7cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Solver & Solves & Requires \\
+            \midrule
+            \code{ConjugateGradient} & $Ax=b$ & $A$ symmetric positive definite \\
+            \code{BiCGStab} & $Ax=b$, also with fixed unknowns & $A$ square, any structure \\
+            \code{LeastSquare} & $\min_x \lVert Ax-b\rVert_2$ & any shape, needs $A$ and $A^{\top}$ products \\
+            \code{NewtonKrylov} & $C(x)+Ax=b$ & quadratic term $C$ with a Jacobian--vector product \\
+            \code{SimpleSolvers} & $\min_x f(x)$, one variable & a scalar function \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The solver package.}
+        \label{tab:solvers}
+    \end{table}
+
+    \paragraph{Working buffers.}
+    The vector-based solvers allocate nothing per iteration. The caller hands them a \code{WorkingBuffer}, a fixed set of scratch vectors, built either from an array of vectors or from a count and a factory, for instance \code{new WorkingBuffer<>(7, () -> new CpuDoubleVector(n))}. Because the caller creates the vectors, they belong to the backend of the caller's choice: CPU vectors with an executor attached, or GPU vectors.
+
+    \section{Conjugate gradient}
+    For a symmetric positive definite matrix, \code{ConjugateGradient} computes the iterate $x_k \in x_0 + \mathcal{K}_k(A,r_0)$, with $r_0=b-Ax_0$ and $\mathcal{K}_k(A,r_0)=\mathrm{span}\{r_0,Ar_0,\dots,A^{k-1}r_0\}$, that minimises the error $\lVert x_\star - x_k\rVert_A$. It does so with the short recurrence
+    \begin{equation}
+        \begin{aligned}
+            \alpha_k &= \frac{r_k^{\top}r_k}{p_k^{\top}Ap_k}, &
+            x_{k+1} &= x_k+\alpha_kp_k, &
+            r_{k+1} &= r_k-\alpha_kAp_k, \\
+            \beta_k &= \frac{r_{k+1}^{\top}r_{k+1}}{r_k^{\top}r_k}, &
+            p_{k+1} &= r_{k+1}+\beta_kp_k , & &
+        \end{aligned}
+    \end{equation}
+    with $p_0=r_0$: one product with $A$, two dot products and three vector updates per iteration, and in exact arithmetic termination after at most $n$ steps. The entry point is \code{ConjugateGradient.solve(A, x0, b, maxIter, tol)}, which returns the solution as a new array. It must only be used with a symmetric positive definite matrix; on other matrices it can stall or diverge.
+
+    \section{BiCGStab}
+    For a square matrix without symmetry, \code{BiCGStab} is the stabilised bi-conjugate gradient method. It needs two products with $A$ per iteration and none with $A^{\top}$, which makes it usable with operators that can only be applied forwards. The entry points are \code{BiCGStab.solve(A, b, maxIter, tol)}, which starts from zero, and \code{BiCGStab.solve(A, x0, b, maxIter, tol)}, which starts from the given guess.
+
+    \paragraph{Fixed unknowns.}
+    \code{BiCGStab.solveConstrained(A, x, fixed, b, maxIter, tol)} solves for the unknowns with \code{fixed[i] == false} and keeps the others at the values in \code{x}. The columns of the fixed unknowns are moved to the right-hand side,
+    \begin{equation}
+        A_{:,F}\,x_F = b - A_{:,D}\,x_D ,
+    \end{equation}
+    where $F$ is the set of free unknowns and $D$ the set of fixed ones; the reduced system must be square. For $A=\begin{pmatrix}2&1&0\\1&3&4\end{pmatrix}$, $b=(4,13)^{\top}$ and $x_2=2$ held fixed, the free unknowns are $x_0=1.4$ and $x_1=1.2$. This is how prescribed values (boundary conditions) are imposed without changing the matrix.
+
+    \section{Least squares}
+    \code{LeastSquare} minimises $\lVert Ax-b\rVert_2$ for a matrix of any shape: square, overdetermined (the least-squares solution when no exact solution exists) or underdetermined. The method is LSQR of Paige and Saunders, built on the Golub--Kahan bidiagonalisation
+    \begin{equation}
+        \beta_{k+1}u_{k+1}=Av_k-\alpha_ku_k,
+        \qquad
+        \alpha_{k+1}v_{k+1}=A^{\top}u_{k+1}-\beta_{k+1}v_k ,
+    \end{equation}
+    with $\beta_1u_1=b$ and $\alpha_1v_1=A^{\top}u_1$. It is mathematically equivalent to conjugate gradients on the normal equations $A^{\top}Ax=A^{\top}b$, but it never forms $A^{\top}A$, which would square the condition number. Each iteration costs one product with $A$ and one with $A^{\top}$, which is why the matrix interface offers \code{transposeApply} and why that operation is optimised on both backends. The working buffers hold two vectors of the length of $b$ and three of the length of $x$.
+
+    \code{LeastSquare.solve(A, b, x, maxIter, tol)} exists for arrays and for vectors, and the vector form with two working buffers returns the number of iterations used. The vector $x$ is the initial guess on entry and the solution on exit. A right-hand side or a guess of the wrong length raises \code{IllegalArgumentException}. A zero right-hand side gives the zero solution, and an initial guess that is already the solution is accepted without iterating.
+
+    \section{Newton--Krylov}
+    \code{NewtonKrylov} solves the nonlinear system
+    \begin{equation}
+        F(x) = C(x) + Ax - b = 0,
+        \qquad
+        C_i(x)=\sum_t c_{it}\,x_{j_{it}}x_{k_{it}} ,
+    \end{equation}
+    where $C$ is a quadratic form stored in a padded-CSR tensor (the \emph{Tensors} paragraph of the Gpu part) and $A$ is any matrix. Each Newton step $x\leftarrow x+\delta$ requires the linear system
+    \begin{equation}
+        J(x)\,\delta = -F(x),
+        \qquad
+        J(x)\,\delta = C'(x)\,\delta + A\,\delta ,
+    \end{equation}
+    and the Jacobian is never formed. Only its action on a vector is needed, and the tensor classes provide the exact Jacobian--vector product $C'(x)\delta$ for this purpose. The step is computed only approximately by a Krylov method, which is what makes the method an inexact Newton method. Near a root where $J$ is nonsingular, Newton's method converges quadratically; the inexactness of the inner solve lowers the rate.
+
+    The call is \code{NewtonKrylov.solve(C, A, x, b, n1, n2, t1, t2, null, null, null, buffer7, buffer3)}. Here $x$ is both the initial guess and the result, two iteration limits and two tolerances control the nonlinear and the linear iteration, and the two working buffers hold $7$ and $3$ vectors. \todo{say which limit and tolerance belongs to which iteration, which Krylov method solves the step, whether a line search is used, and what the three optional arguments (null in every test) are}
+
+    The tests solve $x_0^2+x_1=3,\ x_1^2+x_0=5$ (root $(1,2)$), a coupled quadratic system started from $(0.1,0.1)$, and a quadratic term with a nonzero linear part started far from its root, at $(5,5)$, each to $10^{-8}$. A nonlinear system can have several roots; the one found depends on the initial guess.
+
+    \section{Scalar minimisation}
+    \code{SimpleSolvers.gradientDecent} minimises a function of one real variable by gradient descent, in single precision. It takes the function, a starting point and two float parameters (the tests use $0.1$ and $0.01$), and returns the minimiser. The tests minimise $x^2$ from $-1$ and $|\cos x|$ from $10^{-3}$, whose minimum $\pi/2$ is a kink where the derivative does not exist, each to $10^{-6}$. \todo{name the two float parameters and the stopping rule, and note that the method name is spelled \code{gradientDecent} in the code}
+
+    \section{Choosing a solver}
+    For a symmetric positive definite system use \code{ConjugateGradient}: it is the cheapest, with one product per iteration. For a square system without symmetry use \code{BiCGStab}. When the matrix is rectangular, singular, or the system has no exact solution, use \code{LeastSquare}; it is also the safe choice when nothing is known about the matrix, at the price of a transposed product per iteration. For the nonlinear system $C(x)+Ax=b$ use \code{NewtonKrylov}.
+
+    \paragraph{Tolerances and stopping.}
+    \todo{state whether the tolerance is absolute or relative to $\lVert b\rVert$, which norm is tested, and what is returned when the iteration limit is reached without convergence}
+
+    \paragraph{Tests.}
+    The solvers are tested against systems with known answers. \code{ConjugateGradient} on a symmetric positive definite $3\times 3$ matrix. \code{BiCGStab} on a $2\times 2$ and two nonsymmetric $3\times 3$ systems, the identity, an already-solved warm start, a constrained solve, and an ill-conditioned diagonal matrix with entries from $10^{-6}$ to $10^{6}$ (accuracy $10^{-6}$). \code{LeastSquare} on identity, diagonal, symmetric, general square, consistent and inconsistent overdetermined and Hilbert systems; for the inconsistent system it checks optimality by perturbing the solution in several directions and verifying that the residual never decreases. \code{NewtonKrylov} on the three quadratic systems above.
+
+\end{document}

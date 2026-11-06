@@ -1,0 +1,59 @@
+%! Author = RealAntEngineer
+%! Date = 05/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through content.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Fluid states}
+
+    The simulation part describes a real gas, water so far, by its thermodynamic state and moves that state through the processes of a machine: an expansion in a turbine, a compression, a heating, the mixing of two flows. It lives in the package \code{content.thermal_utilities} and is written for a game: single precision, tables loaded from data packs, and a defined answer even when a lookup fails. This chapter gives the vocabulary (the state, the phases, the interface of an equation of state); the next one the implementations, and the last the processes.
+
+    \section{Variables and units}
+
+    A state is fixed by two intensive variables. The pair used everywhere is the pressure $P$ and the specific enthalpy $h$, as the comment of \code{EOS} says (``main definition is Pressure, enthalpy, could also be P, S''). The entropy $s$, the temperature $T$ and the vapour quality $x$ are functions of that pair, read from tables. The pair $(P,s)$ is the second way in, used to find the enthalpy after an isentropic change. All values are \code{float}. The units, from the defaults and the plot labels, are pascal for $P$, joule per kilogram for $h$ and kelvin for $T$; the entropy is probably in J/(kg$\cdot$K) (see the chapter on plotting). They are the internal units: the display units of the player are a separate setting (the Units part). The vapour quality is a fraction from $0$ to $1$.
+
+    \section{Phases}
+
+    \code{Phase} lists the phases a state can be in: \code{LIQUID}, \code{SOLID}, \code{VAPOR}, \code{SUPERCRITICAL_VAPOR}, \code{SUPERCRITICAL_LIQUID} and \code{SUPERCRITICAL}. The comment in the source marks the first three as ``no mix''. A mixture is a \code{Phase.PhaseMix}, a record of two arrays of the same length: the phases and their fractions. The constructor with one phase gives the fraction $1$. In the equation of state of the next chapter a state is either one single phase, or the liquid and vapour of the two-phase dome with the fractions $1-x$ and $x$. The solid is declared but nothing produces it (the code says ``for now no solid, too complex''). As a record holds arrays, two mixes with the same content are not \code{equals}, as arrays compare by identity.
+
+    \section{The EOS interface}
+
+    \code{EOS} is the contract of an equation of state. It has five methods, all taking the pair of variables named in their arguments:
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Method & Returns \\
+            \midrule
+            \code{getS(P, H)} & the specific entropy \\
+            \code{getH(P, S)} & the specific enthalpy at a given entropy \\
+            \code{getT(P, H)} & the temperature \\
+            \code{density(P, H)} & the density \\
+            \code{getPhases()} & a \code{PhaseMix} \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The methods of \code{EOS}.}
+        \label{tab:eos}
+    \end{table}
+    \code{getPhases()} takes no argument, so it cannot describe a state as written. No class of the archive implements \code{EOS}. \code{MutableFluidType}, a NeoForge \code{FluidType} that keeps an \code{EOS}, is the only user, and \code{MutableFluidStack} is an empty placeholder (its \code{extends FluidStack} is commented out). \todo{say how a fluid is meant to carry its state, and give \code{getPhases} the pressure and enthalpy it needs}
+
+    \section{The state object}
+
+    \code{SpecificRealGasState} holds a state. The pressure and the enthalpy are final and always present. The temperature, the entropy and the vapour quality are optional: when one is absent it is computed from the pair at the first call of its accessor, from the tables of the next chapter, and then kept. The state therefore costs a lookup only for what is used, and a state built by a process, which knows these values, carries them.
+    \begin{description}
+        \item[Construction] The pressure is replaced by $\max(0,P)$ and the temperature, when given, by $\max(0,T)$. A vapour quality above $1$ logs a warning (``check your code'') and, like any other value, is clamped to $[0,1]$. The enthalpy and the entropy are not checked, and a \code{NaN} passes through the clamps.
+        \item[Default] \code{DEFAULT_STATE} is $P=101\,300$~Pa and $h=112\,665$~J/kg with nothing else set, which corresponds to liquid water at about $300$~K at atmospheric pressure (by the steam tables, an enthalpy of about $113$~kJ/kg). It is what a process returns when its inputs are not usable.
+        \item[Serialisation] A state is written as a compound tag (or the same fields in JSON) with the fields \code{pressure}, \code{specific_enthalpy}, and the optional \code{temperature}, \code{specific_entropy} and \code{vapor_quality}. The network codec sends that tag. A tag without an optional field gives an absent one, which is computed later.
+    \end{description}
+
+    \paragraph{Equality.} \code{equals} compares the pressure and the enthalpy only, which is right, as they fix the state. \code{hashCode} hashes all five fields. As three of them are filled lazily, the hash of a state changes the first time its temperature, entropy or quality is read, and two states that are equal can have different hashes. Used as a key of a hash map, a state can then be lost. \todo{hash on the pressure and the enthalpy only}
+
+    \paragraph{Threads.} The lazy fields are plain fields without synchronisation. Two threads can compute the same value twice, which gives the same result, so this is harmless, but a state is not meant to be mutated from outside.
+
+    \paragraph{Tests.} \todo{no test of this package is part of the archive}
+
+\end{document}

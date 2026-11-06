@@ -1,0 +1,107 @@
+%! Author = RealAntEngineer
+%! Date = 05/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through content.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Equations of state}
+
+    Two ways of reading the properties of water exist in the package. \code{FullTableBased} is the one the game uses: four tables, loaded from data packs and interpolated. \code{PolynomeBased} computes the same quantities from fitted polynomials and a description of the phase boundaries; in the archive it is a design that is not wired in yet. A last section covers how the tables reach the game and the player.
+
+    \section{Table-based equation of state}
+
+    \code{FullTableBased} is a class of static methods (no instance, no \code{EOS} interface). Each property is the lookup of a \code{TwoDSparseTabulatedFunction} (chapter on tabulated data), loaded by one loader:
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{1.4cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Method & Table (\code{water/...}) & Value & Fallback \\
+            \midrule
+            \code{getT(P, H)} & \code{hp_to_t} & $T$ & $300$ \\
+            \code{getS(P, H)} & \code{hp_to_s} & $s$ & $350$ \\
+            \code{getX(P, H)} & \code{hp_to_x} & $x$ & $0$ \\
+            \code{getH(P, S)} & \code{sp_to_h} & $h$ & $121\,100$ \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The four tables. In each the first axis is $h$ or $s$, the second is $P$ (the methods take the pressure first and swap the two when they query).}
+        \label{tab:water-tables}
+    \end{table}
+    The interpolation is the bilinear one of the sparse table, in $h$ (or $s$) and in $P$ themselves, not in $\ln P$, and a query outside the table is clamped or extrapolated as the table's \code{clamp} flag says. The accuracy therefore depends on how dense the grid is where the state lies, in particular across the dome, where $T$ and $x$ are not smooth functions of $h$. \todo{give the range and the spacing of each table once the data files are in the documentation}
+
+    \paragraph{Table not loaded.} Each method first checks that its table holds data. If it does not, the method logs a warning and returns the fallback of table~\ref{tab:water-tables} instead of failing, which keeps the game running while the data is being loaded or synchronised. The warning is logged at every call, so a loop over many states fills the log. The loader's own \code{getValue} throws if the table is empty, with a message telling a local instance (``major bug'') from a distant one (``check if you have an optimisation mod preventing synchronisation''), but it is not reached here.
+
+    \section{Polynomial-based equation of state}
+
+    \code{PolynomeBased} gets the temperature, the entropy, the enthalpy and the density from fitted polynomials. Its data, named in the comments after a Python training script (\code{train_poly_eos_v2.py}), is of two kinds:
+    \begin{itemize}
+        \item \emph{curves of the pressure} (\code{Polynomial1D}): the enthalpy and entropy of the saturated vapour and liquid, $h_V$, $h_L$, $s_V$, $s_L$, and of the isotherm $T=T_c$ of the critical temperature, $h_{T_c}$, $s_{T_c}$;
+        \item \emph{surfaces} (\code{Polynomial2D}), one per single phase and per property: $T(h,\ln P)$, $s(h,\ln P)$, $\rho(h,\ln P)$ and $h(s,\ln P)$. The dome has none: it is a mix.
+    \end{itemize}
+    The critical pressure $P_c$ is kept; the critical temperature is deliberately not (a comment explains that $T \ge T_c$ is the same as $h \ge h_{T_c}(P)$, since $T$ is monotonic in $h$ and in $s$).
+
+    \paragraph{Variables of the curves.} The curves are polynomials of a variable chosen for their shape near the critical point, where a curve of the pressure has a vertical tangent:
+    \begin{equation}
+        u_{\text{sat}}(P) = \sqrt{\max\!\left(\ln\frac{P_c}{P},\,0\right)}, \qquad
+        u_{T_c}(P) = \operatorname{sign}(d)\,\lvert d\rvert^{1/5}, \quad d = \ln\frac{P}{P_c}.
+    \end{equation}
+    The saturation curves use $u_{\text{sat}}$, the $T_c$ curves use $u_{T_c}$, one curve on both sides of $P_c$.
+
+    \paragraph{Phase.} \code{phaseH(P, H)} (and \code{phaseS(P, S)}, the same in $s$) decides the phase. Let $h_{T_c}=h_{T_c}(u_{T_c}(P))$:
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Pressure & Enthalpy & Phase \\
+            \midrule
+            $P \ge P_c$ & $h \ge h_{T_c}$ & \code{SUPERCRITICAL} \\
+            $P \ge P_c$ & $h < h_{T_c}$ & \code{SUPERCRITICAL_LIQUID} \\
+            $P < P_c$ & $h \ge h_{T_c}$ & \code{SUPERCRITICAL_VAPOR} \\
+            $P < P_c$ & $h > h_V$ & \code{VAPOR} \\
+            $P < P_c$ & $h < h_L$ & \code{LIQUID} \\
+            $P < P_c$ & $h_L \le h \le h_V$ & mix of \code{LIQUID} and \code{VAPOR}, fractions $1-x$ and $x$, with $x = \dfrac{h-h_L}{h_V-h_L}$ \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The phase of a state, in the order the code tests it. The cases below $P_c$ use $h_V$ and $h_L$ at $u_{\text{sat}}(P)$.}
+        \label{tab:phase}
+    \end{table}
+    If $\lvert h_L-h_V\rvert<10^{-8}$ the state is taken as \code{SUPERCRITICAL}, which guards the division by $h_V-h_L$ near the critical point.
+
+    \paragraph{Properties.} For a single phase the property is the surface of that phase at $(h,\ln P)$. For the dome each component is evaluated at \emph{its own saturation point}, $h_L$ or $h_V$ at $P$, and weighted by its fraction:
+    \begin{equation}
+        T = \sum_i x_i\,T_i\!\big(h_{\text{sat},i}(P),\ln P\big), \qquad
+        \frac{1}{\rho} = \sum_i \frac{x_i}{\rho_i}.
+    \end{equation}
+    The same sum gives $s$ and, from $(s,\ln P)$, $h$. The specific volume mixes linearly, hence the second formula.
+
+    \paragraph{State of the class.} The fields (\code{Pc}, the six curves, four \code{EnumMap}s of surfaces) are package-private, and the class has no constructor and no loader that sets them: in the archive nothing fills a \code{PolynomeBased}. Its methods are named like those of \code{EOS} but it does not implement it (the density is \code{getRho}, there is no \code{getPhases}). \todo{decide how it is built from the JSON of the training script, and make it an \code{EOS}}
+
+    \section{Polynomials}
+
+    \code{Polynomial1D} and \code{Polynomial2D} evaluate a fitted polynomial on a centred and scaled variable, with Horner's rule and without allocation. All arithmetic is in \code{double}, as the coefficients can be large and of alternating sign (the comments speak of an order of about $12$ for the curves); only the convenience interface is \code{float}.
+    \begin{align}
+        f(u) &= \sum_{k=0}^{n} c_k\,\xi^k, \qquad \xi = \frac{u-u_0}{\sigma}, \\
+        f(x,y) &= \sum_{i=0}^{N}\sum_{j=0}^{N-i} c_{ij}\,\xi^i\eta^j, \qquad \xi = \frac{x-x_0}{\sigma_x},\ \eta = \frac{y-y_0}{\sigma_y}.
+    \end{align}
+    The two-dimensional polynomial has total degree at most $N$, so $(N+1)(N+2)/2$ coefficients; the constructor refuses any other length and any zero scale. The coefficients are one flat array in which $i$ (the power of $x$) is the outer loop and $j$ the inner one, so the coefficient of $\xi^i\eta^j$ is at the position $\sum_{i'<i}(N-i'+1)+j$. A check of the Horner evaluation against the plain double sum, with random coefficients and $N=4$, agreed to the last digit.
+
+    The one-dimensional polynomial clamps its argument to $[u_{\min},u_{\max}]$, which keeps it inside the range it was fitted on, as a clamped table does. The two-dimensional one does not clamp, and outside its range it diverges quickly: at $(10^3,10^3)$ the check above gave $-1.1\cdot 10^{11}$. A caller must keep $h$ and $\ln P$ in the fitted range. The coefficient arrays are copied on construction.
+
+    \paragraph{Documentation and code disagree.} The comments of both classes describe an option \code{logOutput} (the polynomial is then the logarithm of the property and the result is $\exp f$) and JSON keys such as \code{x_center}; the classes have no such option, and the loader of the two-dimensional polynomial reads the keys \code{xCenter}, \code{xScale}, \code{yCenter}, \code{yScale}, \code{order} and \code{coefficients}. The comment of \code{Polynomial1D.evaluate} says that the argument is $\ln P$, whereas \code{PolynomeBased} gives it $u_{\text{sat}}$ or $u_{T_c}$. \todo{align the comments with the code, or add \code{logOutput}}
+
+    \section{Tables in the game}
+
+    The four water tables are data, not code. Their path from a data pack to the player has three steps.
+
+    \paragraph{Loading.} \code{TwoDSparceTabulatedFunctionJsonLoader} (the spelling is the one of the code) is a NeoForge reload listener for a folder of the data pack, \code{sparce_tabulated_functions}. Each instance is made for one file, such as \code{formicapi:water/hp_to_t}; when resources reload it looks for that entry, decodes \code{table} (a map from $x$ to a map from $y$ to the value) and \code{clamp}, and replaces its function. A file that fails to decode is logged as an error and the previous function is kept. \code{FormicAPI} registers the four loaders of \code{FullTableBased} on the \code{AddReloadListenerEvent}. The full tables with steps have a loader of their own for the folder \code{tabulated_functions}, and the polynomials one for \code{polynomial_2d} (JSON, and an NBT variant).
+
+    \paragraph{Synchronisation.} On a dedicated server the tables are read by the server, and the client gets them over the network instead of reading them itself. When a player logs in (\code{PlayerLoggedInEvent}, forwarded by \code{Event}), the server splits each table in chunks of about $1000$ samples (the \code{split} of the tabulated functions), sends a \code{ClearTablesPacket} that empties the four tables of the client, then one \code{SynchTablesPacket} per chunk, which carries the chunk as a tag and the \code{TableType} (\code{HP_T}, \code{HP_S}, \code{HP_X}, \code{SP_H}). The client merges each chunk into the table of that type, without overwriting what is there. The chunks are small, presumably to keep each packet small. On a local game (integrated server) nothing is sent: the data pack is read directly.
+
+    \paragraph{Generation.} \code{TwoDTabulatedFunctionProvider} is a data-generation provider that samples a function of two floats on a grid (\code{populate}) and writes it as JSON under \code{data/<namespace>/tabulated_functions/}. It makes the \emph{full} table format, with steps, whereas \code{FullTableBased} reads the \emph{sparse} format from another folder, so the water tables are not made by this provider. The archive does not contain the data files nor the tool that makes them (the comments point at a Python script). \todo{describe how the water tables are produced, their source (a reference equation of state, IAPWS?) and their grid}
+
+\end{document}

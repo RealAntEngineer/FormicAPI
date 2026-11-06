@@ -1,0 +1,82 @@
+%! Author = RealAntEngineer
+%! Date = 30/10/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Distributions}
+
+    \code{Distributions} is a class of static methods that draw integers or reals from classical distributions, from a \code{java.util.Random} given by the caller. It is there to add what \code{Random} lacks (Poisson, binomial, gamma, beta, \dots) with algorithms chosen by the size of the parameters. The class keeps no state of its own, with one exception, the Gaussian generator described below, which matters for reproducibility. Table~\ref{tab:distributions} gives the methods.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Method & Returns & Algorithm \\
+            \midrule
+            \code{nextPoisson(rd, lambda)} & \code{int} & inversion for $\lambda<30$, Knuth's product of uniforms for $\lambda<700$, the same product with a rescaled exponential above \\
+            \code{nextBinomial(rd, n, p)} & \code{int} & trial by trial for $n<30$, inversion for $np<30$, normal approximation otherwise \\
+            \code{nextGaussian(rd)} \newline \code{nextGaussian(rd, mean, std)} & \code{double} & polar method, one of the two values kept for the next call \\
+            \code{nextExponential(rd, lambda)} & \code{double} & inverse of the distribution function \\
+            \code{nextGeometric(rd, p)} & \code{int} & inverse of the distribution function \\
+            \code{nextGamma(rd, alpha, beta)} & \code{double} & Marsaglia--Tsang, with a boost for $\alpha<1$ \\
+            \code{nextBeta(rd, alpha, beta)} & \code{double} & ratio of two gamma samples \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The generators of the \code{Distributions} class.}
+        \label{tab:distributions}
+    \end{table}
+
+    \section{Poisson}
+
+    \code{nextPoisson} draws $K \sim \mathrm{Poisson}(\lambda)$ with $P(K=k)=e^{-\lambda}\lambda^k/k!$, and picks one of three exact methods from $\lambda$. All three cost a number of operations proportional to $\lambda$, which is why the largest values are the slowest.
+    \begin{description}
+        \item[Inversion, $\lambda<30$] With $u$ uniform, the smallest $k$ such that $u \le \sum_{j\le k} p_j$ is returned, the terms being built by the recurrence $p_0=e^{-\lambda}$, $p_{j}=p_{j-1}\lambda/j$.
+        \item[Knuth, $30\le\lambda<700$] Uniforms are multiplied until the product drops to $e^{-\lambda}$ or below, and the number of factors minus one is returned. The bound $700$ keeps $e^{-\lambda}$ above the smallest \code{double} ($e^{-745}$ is about the limit).
+        \item[Rescaled product, $\lambda\ge 700$ (\code{poissonJunhao})] The same test $\prod_i U_i \le e^{-\lambda}$, written as $e^{\lambda}\prod_i U_i \le 1$ and evaluated without ever forming $e^{-\lambda}$: whenever the running product falls under $1$ it is multiplied by $e^{500}$ (or by the remaining $e^{\lambda_{\text{left}}}$), which consumes $500$ units of $\lambda$ at a time and keeps the product in range.
+    \end{description}
+
+    \section{Binomial}
+
+    \code{nextBinomial(rd, n, p)} counts the successes in $n$ independent trials of probability $p$. A non-positive $n$ or $p$ returns $0$, and $p\ge 1$ returns $n$. Otherwise:
+    \begin{description}
+        \item[$n<30$] each trial is simulated, one uniform per trial. Exact, $O(n)$.
+        \item[$np<30$] inversion with the recurrence $P(k+1)=P(k)\,\dfrac{(n-k)\,p}{(k+1)(1-p)}$ from $P(0)=(1-p)^n$. Exact, and $O(np)$ on average.
+        \item[otherwise] a normal approximation, $\mathrm{round}(np + \sqrt{np(1-p)}\,Z)$ with $Z$ a standard Gaussian. Constant time, \emph{not exact}.
+    \end{description}
+    The comment above the normal branch says it is meant for when both $np$ and $n(1-p)$ are large, but the code tests $np$ only, and the result is not clamped to $[0,n]$. For $n=100$, $p=0.999$ the approximation is selected and about $3\%$ of the draws came out above $n$ in a check with $2\cdot 10^5$ draws. A caller with $p$ close to $1$ should draw $n-\mathrm{Bin}(n,1-p)$ itself. \todo{apply that symmetry in \code{nextBinomial} and clamp the approximation to $[0,n]$}
+
+    \section{Gaussian}
+
+    \code{nextGaussian(rd)} draws a standard normal $Z$, and \code{nextGaussian(rd, mean, std)} returns $\texttt{mean}+\texttt{std}\,Z$. The comments name the Box--Muller method, but the code is the polar variant of Marsaglia: draw $(u,v)$ uniformly in $[-1,1]^2$ until $0<s=u^2+v^2<1$, then
+    \begin{equation}
+        Z_1 = u\sqrt{\frac{-2\ln s}{s}}, \qquad Z_2 = v\sqrt{\frac{-2\ln s}{s}},
+    \end{equation}
+    two independent standard normals, without a sine or a cosine. $Z_1$ is returned and $Z_2$ is kept for the next call.
+
+    \paragraph{Shared state.} The kept value lives in two \code{static} fields (\code{spareGaussian}, \code{hasSpare}), so it belongs to the class, not to the \code{Random} that produced it. Two things follow. The calls are not thread-safe, as two threads can read and write the fields at once. And a seeded run is not reproducible on its own: the next call returns the stored value whichever \code{Random} it is given, so the sequence seen by one generator depends on every other caller of the class. A call with a second generator, \code{new Random(99)}, returned the value left by the first one in a check. The binomial normal approximation and the gamma generator both use this method and inherit the problem. \todo{drop the cache, or keep it per generator; \code{java.util.Random.nextGaussian()} already uses the same polar method with the spare stored in the instance}
+
+    \section{Exponential and geometric}
+
+    \code{nextExponential(rd, lambda)} returns $-\ln(1-U)/\lambda$, a draw of rate $\lambda$ (mean $1/\lambda$). The generator \code{nextDouble()} lies in $[0,1)$, so $1-U$ is never $0$.
+
+    \code{nextGeometric(rd, p)} returns $\lfloor \ln U / \ln(1-p) \rfloor$. This counts the \emph{failures before the first success}, with values in $\{0,1,2,\dots\}$ and mean $(1-p)/p$ ($3$ for $p=0.25$, which a check confirms), where the comment in the source says the number of trials, whose mean is $1/p$. Add $1$ if the number of trials is wanted. The probability $p$ must lie in $(0,1]$; $p=1$ returns $0$. \todo{fix the comment, or the return value, whichever convention the callers expect}
+
+    \section{Gamma and beta}
+
+    \code{nextGamma(rd, alpha, beta)} draws from the gamma distribution of shape $\alpha$ and \emph{rate} $\beta$ (mean $\alpha/\beta$; for a scale parameter pass $1/\theta$). For $\alpha\ge1$ it is the method of Marsaglia and Tsang: with $d=\alpha-\tfrac13$ and $c=1/\sqrt{9d}$, draw $x\sim\mathcal N(0,1)$, set $v=(1+cx)^3$ (retry if $1+cx\le0$), draw $u$ uniform, and accept $dv/\beta$ if
+    \begin{equation}
+        u < 1 - 0.0331\,x^4 \quad\text{(quick test)}, \qquad\text{or}\qquad \ln u < \tfrac12 x^2 + d\,(1-v+\ln v),
+    \end{equation}
+    otherwise start again. For $\alpha<1$ the shape is raised by one and the result scaled, $\mathrm{Gamma}(\alpha)=\mathrm{Gamma}(\alpha+1)\,U^{1/\alpha}$. The acceptance rate is high, so the cost is a few Gaussians per draw.
+
+    \code{nextBeta(rd, alpha, beta)} returns $X/(X+Y)$ for $X\sim\mathrm{Gamma}(\alpha,1)$ and $Y\sim\mathrm{Gamma}(\beta,1)$, which is $\mathrm{Beta}(\alpha,\beta)$ distributed.
+
+    \paragraph{Choosing.} For a count with a known mean use \code{nextPoisson}; for a number of successes among $n$ attempts use \code{nextBinomial}, and keep in mind the limits above when $n$ and $np$ are large and $p$ is close to $1$. The reproducible, per-generator source of Gaussian numbers is currently \code{Random.nextGaussian()}, not the one of this class.
+
+    \paragraph{Tests.} \todo{no test of this class is part of the archive; a statistical test (sample mean and variance against theory, per branch of the Poisson and binomial generators) would also pin the behaviours listed above}
+
+\end{document}
