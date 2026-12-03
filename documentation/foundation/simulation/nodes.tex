@@ -1,0 +1,75 @@
+%! Author = RealAntEngineer
+%! Date = 06/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through simulation.tex / foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Nodes}
+    \label{ch:nodes}
+
+    A node is a point of the network that holds one value per domain it takes part in. \code{Node} is the abstract base, with three subclasses (table~\ref{tab:nodes}). The user code creates nodes, adds them to a model, and reads their values after the solve.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Class & Domains & Role \\
+            \midrule
+            \code{UnknownNode} & one or several & a value to be solved for, in every domain it joins; may carry a capacitance \\
+            \code{FixedValueNode} & exactly one & a prescribed value (Dirichlet boundary condition) \\
+            \code{ConstraintNode} & exactly one & a Lagrange multiplier: an unknown with no physical meaning of its own \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The node classes.}
+        \label{tab:nodes}
+    \end{table}
+
+    \section{The Node contract}
+
+    A \code{Node} keeps the set of its domains (an \code{EnumSet}, built from the constructor arguments \code{first, rest...}) and one matrix index per domain. A subclass implements three methods, each per domain:
+    \begin{description}
+        \item[\code{isUnknown(type)}] whether the value is solved for. A node could be fixed in one domain and unknown in another; see the paragraph on mixed nodes below.
+        \item[\code{getValue(type)}, \code{setValue(type, v)}] the current value. The solver writes the result of a solve with \code{setValue}; a fixed node ignores it.
+    \end{description}
+    The index is managed by the model. \code{DomainModel.rebuildContext()} gives each node of the domain its row in $A$ (\code{setId}) at the start of every iteration, and the components read it with \code{getId(type)} while stamping. Asking for the index of a domain the node does not join throws \code{IllegalArgumentException}; asking before the index was assigned, which happens if the node was never added to the model, throws \code{IllegalStateException}. The index belongs to the current assembly: it is not stable from one iteration to the next, and must never be stored by a component.
+
+    \section{UnknownNode}
+
+    An \code{UnknownNode} stores one value per domain, all starting at $0$, and one capacitance per domain, from a map given at construction (zero by default). It is unknown in every domain it joins. Two details matter in use:
+    \begin{itemize}
+        \item The initial value $0$ is also the \emph{starting point} of the linear solver (chapter~\ref{ch:solving}) and the value seen by every component in the first outer iteration. For a temperature, $0$~K is far from physical, and components that read the frozen value of their neighbours (such as \code{Radiation}) are inaccurate in the first iterations. Setting a realistic initial value with \code{setValue} before solving costs nothing and speeds the convergence.
+        \item The capacitance is stored and returned by \code{getCapacitance(type)}, and is not used by any class of the archive (there is no transient solver).
+    \end{itemize}
+
+    \section{FixedValueNode}
+
+    A \code{FixedValueNode(domain, value)} holds a constant. It is not unknown, ignores \code{setValue}, and takes \emph{one} domain only. It does have a row in the system: \code{DomainModel.rebuildContext()} writes $A_{ii}=1$ and $b_i=\text{value}$ for every \code{FixedValueNode}, so the equation of that row is $x_i=\text{value}$. Components never stamp the row of a fixed node (they test \code{isUnknown} first) but they do stamp the \emph{column}: the link between an unknown node $i$ and a fixed node $j$ adds $-G$ at $(i,j)$, and the identity row of $j$ supplies its value. The comment of the class says fixed nodes ``do not contribute rows to the system matrix'', which is not what the code does.
+
+    \section{ConstraintNode}
+
+    A \code{ConstraintNode} is an unknown with a single domain and no capacitance. It represents a Lagrange multiplier: the unknown force or torque that enforces a kinematic constraint, such as the ratio of a gear. The component that needs it creates it itself and returns it from \code{getInternalNodes()} (next chapter), so the user does not see it.
+
+    \section{Mixed nodes}
+
+    The contract allows a node to be fixed in one domain and unknown in another, but the classes of the archive do not provide one. \code{UnknownNode} is unknown everywhere, and \code{FixedValueNode} has one domain. A custom subclass would not work either: only \code{FixedValueNode} instances get the identity row, so a node that returns \code{isUnknown(...) = false} without extending it is left with an \emph{empty} row, which leaves its value undetermined. A \code{FixedValueNode} constructor with several domains does not exist.
+
+    A boundary condition on a multi-domain node (a pipe inlet at a given pressure and temperature) is therefore written with \emph{reservoirs}: the port is an \code{UnknownNode} in both domains, and a \code{LinearLink} with a very large conductance joins it to a \code{FixedValueNode} of each domain:
+    \begin{lstlisting}
+Node inlet = m.addNode(new UnknownNode(ModelType.THERMAL, ModelType.HYDRAULIC));
+Node tRef  = m.addNode(new FixedValueNode(ModelType.THERMAL, 400));
+Node pRef  = m.addNode(new FixedValueNode(ModelType.HYDRAULIC, 1.0e5));
+m.addComponent(new LinearLink(inlet, tRef, ModelType.THERMAL,   1e6));
+m.addComponent(new LinearLink(inlet, pRef, ModelType.HYDRAULIC, 1e6));
+    \end{lstlisting}
+    The port then sits slightly off the reference, by the flow divided by the conductance, and a conductance that is too large makes the system badly conditioned. Choose it a few orders of magnitude above the conductances of the network. \todo{provide a \code{FixedValueNode} for several domains, or let \code{DomainModel} fix any node for which \code{isUnknown} is false}
+
+    \section{Adding nodes}
+
+    \code{SimulationModel.addNode(node)} adds the node to the \code{DomainModel} of every domain it joins, and returns it, which is why the examples write \code{Node a = m.addNode(new ...)}. A node must be added \emph{once}: nothing checks for duplicates, and a node added twice occupies two rows of the domain (the second assignment of its index replaces the first, and the first row stays empty). Only the nodes a component owns are added automatically (see \code{getInternalNodes}); the nodes a component is given are not.
+
+    \paragraph{Tests.} \todo{no test of the nodes is part of the archive}
+
+\end{document}

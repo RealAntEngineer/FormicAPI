@@ -1,0 +1,48 @@
+%! Author = RealAntEngineer
+%! Date = 06/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through simulation.tex / foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Materials}
+
+    The package \code{simulation.material} holds the material data of the solid components. It is small, and so far it describes one property, the thermal conductivity.
+
+    \section{Material}
+
+    \code{Material} is an enum of the constants of table~\ref{tab:materials}, each with its conductivity $k$, read by \code{getConductivity()}. The unit is not stated; the values are those of W/(m$\cdot$K) at ambient temperature, which is also what the plate grid assumes.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.2}
+        \begin{tabular}{@{}lr@{}}
+            \toprule
+            Constant & $k$ [W/(m$\cdot$K)] \\
+            \midrule
+            \code{ALUMINUM} & $205$ \\
+            \code{COPPER} & $385$ \\
+            \code{STEEL} & $50$ \\
+            \code{WATER} & $0.6$ \\
+            \code{AIR} & $0.025$ \\
+            \bottomrule
+        \end{tabular}
+        \caption{The materials and their conductivity.}
+        \label{tab:materials}
+    \end{table}
+    The conductivity is a constant: it does not depend on the temperature. A comment in the source lists what is still to come: the viscosity, the phase (solid, liquid, gas), the tensile strength, the melting temperature. The material of a plate is chosen by the constant, so a new material is a new line of the enum.
+
+    \section{Material fields}
+
+    \code{MaterialField} is an interface with a single method, \code{get(x, y)}, that returns the \code{Material} at a point of a plane. Three implementations exist:
+    \begin{description}
+        \item[\code{UniformMaterial}] the same material everywhere.
+        \item[\code{LayeredMaterial(splitY, top, bottom)}] \code{top} where $y>\text{splitY}$, \code{bottom} elsewhere (a point on the split belongs to the bottom).
+        \item[\code{FunctionalMaterial}] any \code{BiFunction<Double, Double, Material>}.
+    \end{description}
+    Nothing in the archive uses these classes. The plate grid takes a \code{Material} per \code{Layer}, not a field, so a field with a variation along $x$, or with a curved interface, cannot be passed to it as it is. \todo{let \code{PlateNodeHelper} sample a \code{MaterialField} at the centre of each cell, or remove the field classes if they are not wanted}
+
+    \paragraph{Tests.} \todo{no test of this package is part of the archive}
+
+\end{document}

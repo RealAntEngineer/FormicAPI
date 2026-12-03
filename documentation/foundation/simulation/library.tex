@@ -1,0 +1,117 @@
+%! Author = RealAntEngineer
+%! Date = 06/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through simulation.tex / foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Component library}
+    \label{ch:library}
+
+    The framework comes with ready-made components. Table~\ref{tab:library} lists them with their state in the archive, found by building small networks and running them (the checks are given with each component).
+    \begin{table}[ht]
+        \centering
+        \footnotesize
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Component & Domains & State \\
+            \midrule
+            \code{RotationalDamper} & mechanical, thermal & works; the thermal side is checked, the mechanical side depends on the solver defect \\
+            \code{Gear} & mechanical & correct stamp; unusable until the mechanical solve is fixed \\
+            \code{Radiation} & thermal & works, linearised \\
+            \code{Convection} & thermal, hydraulic & cannot be used: its constructor rejects the node its stamp needs \\
+            \code{PlateNodeHelper} & thermal & builds a grid; the links along a layer interface are too weak \\
+            \code{HeatExchanger} & thermal, hydraulic & hydraulics correct; the thermal equation of each outlet is incomplete \\
+            \code{Pump} & --- & empty class \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The components of \code{nodal.linear} and \code{nodal.complex}.}
+        \label{tab:library}
+    \end{table}
+
+    \section{Rotational damper}
+
+    \code{RotationalDamper(a, b, heat, damping)} is a viscous damper between two mechanical nodes that releases its dissipated power as heat in a thermal node. It joins the mechanical and thermal domains. The constructor checks that $a$ and $b$ are mechanical, that \code{heat} is thermal, and that the damping $G$ is positive.
+    \begin{itemize}
+        \item \textbf{Mechanical stamp.} The torque is $\tau = G(\omega_a-\omega_b)$, stamped as a link of conductance $G$ [N$\cdot$m$\cdot$s/rad], on the unknown nodes only.
+        \item \textbf{Thermal source.} The dissipated power $P=G(\omega_a-\omega_b)^2$ [W] is computed from the speeds \emph{of the previous iteration} and added to the right-hand side of the heat node, if it is unknown. This is the nonlinear coupling: it is a source, not a matrix term, so the quadratic law needs no Newton step and the outer iteration resolves it.
+    \end{itemize}
+    A check with both shafts fixed at $100$ and $0$~rad/s, $G=1$, and the heat node joined to a fixed $300$~K by a conductance of $5$~W/K gives $P=10^4$~W and $T=300+10^4/5=2300$~K, which the solver returns. In the first iteration the speeds are those of the initial values, so the heat appears from the second iteration on when the shafts are unknown.
+
+    \section{Gear}
+
+    \code{Gear(a, b, ratio)} imposes the kinematic relation $\text{ratio}\cdot\omega_a=\omega_b$ between two shafts, with no loss. It creates its own \code{ConstraintNode} $\lambda$ (an internal node, added by the model), the torque transmitted by the gear. The stamp, for unknown shafts, is
+    \begin{equation}
+        \begin{pmatrix} \cdot & \cdot & r \\ \cdot & \cdot & -1 \\ r & -1 & 0 \end{pmatrix}
+        \begin{pmatrix} \omega_a \\ \omega_b \\ \lambda \end{pmatrix},
+    \end{equation}
+    that is, torques $r\lambda$ on $a$ and $-\lambda$ on $b$, and the constraint row $r\omega_a-\omega_b=0$. The torques do work $r\lambda\,\omega_a-\lambda\,\omega_b=\lambda(r\omega_a-\omega_b)=0$: the gear neither stores nor dissipates power. The matrix is symmetric but not positive definite. The comment in the constructor says the multiplier is ``added to the domain on construction''; it is added by \code{SimulationModel.addComponent}, through \code{getInternalNodes()}. Checked with the solver fixed on a scratch copy: input fixed at $100$~rad/s, ratio $2$, output damped to ground, the output is $200$~rad/s. With the archive as it is, the output stays at $0$ (the mechanical defect of the previous chapter).
+
+    \section{Radiation}
+
+    \code{Radiation(a, b, emissivity, area)} is a thermal link for radiative exchange. The law $Q=\sigma\varepsilon A\,(T_a^4-T_b^4)$ is linearised to the form of equation~\eqref{eq:conductance},
+    \begin{equation}
+        G = 4\,\sigma\,\varepsilon\,A\,T_m^3, \qquad T_m=\tfrac12(T_a+T_b),
+    \end{equation}
+    with $\sigma=5.670374419\cdot10^{-8}$~W/(m$^2$K$^4$), where $T_a$ and $T_b$ are the values of the previous iteration (any value taken from the nodes at stamping time). The link is then stamped like a \code{LinearLink} of conductance $G$. There is no view factor: the exchange is between two surfaces that see only each other. The mean-temperature form is exact when the two temperatures are close and underestimates the conductance otherwise: for $600$~K against $300$~K, $G$ is $90\,\%$ of the exact factor $(T_a+T_b)(T_a^2+T_b^2)\sigma\varepsilon A$. A body between a $600$~K and a $300$~K surface with the same $\varepsilon A$ converges to $515.7$~K, where the fourth-power balance gives $512.2$~K. The temperatures must be in kelvin, and the first iteration (initial value $0$) uses $T_m$ from those values.
+
+    \section{Convection}
+
+    \code{Convection(wall, flowNode, cp, h)} couples a wall to a flowing fluid, with a film conductance $hA$ that is either a constant or a function \code{HCorrelation} of the absolute mass flow, $hA(|\dot m|)$. It joins the thermal and hydraulic domains. The mass flow $\dot m$ is read from the \emph{hydraulic value} of the flow node, frozen from the previous iteration. The stamp has two parts, written in the thermal matrix:
+    \begin{itemize}
+        \item \textbf{diffusion}, symmetric, with conductance $hA(|\dot m|)$ between the wall and the flow node;
+        \item \textbf{advection}, with $g=\dot m\,c_p$ and the sign of $\dot m$ choosing the direction: for $\dot m>0$ the term $g\,T_{\text{wall}}$ leaves the wall (added at its diagonal) and enters the flow node; for $\dot m<0$ the roles are swapped. Only the upstream node drives the transport.
+    \end{itemize}
+    No hydraulic term is stamped; the hydraulic node is only read.
+
+    \paragraph{Constructor defect.} The check is written
+    \begin{lstlisting}
+if (!flowNode.participatesIn(ModelType.HYDRAULIC) || flowNode.participatesIn(ModelType.THERMAL))
+    throw new IllegalArgumentException("massFlowNode must be HYDRAULIC and THERMAL, got: ...");
+    \end{lstlisting}
+    The message asks for a node in both domains, and the test refuses a node that is in the thermal domain. The stamp needs the thermal index of the flow node, so only a node in both domains can work. A node in both domains is rejected by the constructor. A node in the hydraulic domain only is accepted, and then \code{SteadyStateSolver.solve} throws \code{IllegalArgumentException} (``Node does not participate in domain THERMAL''), which was observed. The component cannot be used as it is. \todo{replace the second test with \code{!flowNode.participatesIn(ModelType.THERMAL)}}
+
+    \paragraph{What the hydraulic value means.} The comments of the class call the hydraulic value of the node a mass flow in kg/s, whereas the domain defines the potential of a hydraulic node as a pressure (table~\ref{tab:domains}). The heat exchanger below computes the mass flow from pressure differences instead. A \code{Convection} node must therefore carry a mass flow in its hydraulic value by convention, which no other component of the archive does. \todo{decide whether the flow node holds a pressure (and derive $\dot m$ from a conductance) or a mass flow}
+
+    \section{Plate grid}
+
+    \code{PlateNodeHelper} builds the thermal nodes and links of a rectangular plate made of layers of different materials, for a two-dimensional conduction problem. A layer is a record \code{Layer(material, length, thickness, nx, ny)}: \code{length} along $x$, \code{thickness} along $y$, with \code{nx} columns of nodes and \code{ny} rows of cells. Layers are added with \code{addLayer} and stacked in the order of the list; \code{createPlateNodes(model)} creates the nodes, registers them, adds the \code{LinearLink}s to the model, and returns the array \code{nodes[i][j]}, with $n_x$ columns and $1+\sum n_y$ rows (the layers share their interface row).
+
+    The conductances use the conductivity $k$ of the material of the cell, $dx=L/n_x$ and $dy=e/n_y$, per unit depth:
+    \begin{itemize}
+        \item vertical link between $(i,j)$ and $(i,j+1)$: $G=k\,dx/dy$;
+        \item horizontal link between $(i,j)$ and $(i+1,j)$: $G=k\,h_y/dx$, with $h_y=dy$ in the interior of a layer and $h_y=dy/2$ on the lower and upper boundary rows;
+        \item horizontal links on an \emph{interface} row: a dedicated block, with $G_{\text{bot}}=k_{\text{bot}}\,\tfrac{dy_{\text{bot}}}{2}/dx$, $G_{\text{top}}$ likewise, and $G_{\text{int}}=1/(1/G_{\text{bot}}+1/G_{\text{top}})$.
+    \end{itemize}
+    The nodes at the left and right edges are treated like the others, so an edge column represents a full-width cell.
+
+    \paragraph{Interface defect.} Along an interface row the two half-cells of the layers lie side by side, so heat flows through them \emph{in parallel} and their conductances \emph{add}. The code uses the harmonic mean $G_{\text{int}}$, which is the rule for a series, and the comment justifies it as ``in series''. It also adds a second link, because the interface row is the lower boundary row of the upper layer, which the general loop processes again with a half-cell conductance. The two layers of the same material, with $n_x=4$, $L=0.3$~m, $e=0.02$~m and $n_y=2$ each, give on the interface row, per pair of columns, $13.67+6.83=20.5$~W/K (aluminium, $k=205$), whereas the interior rows give $27.33$~W/K for a full cell and the correct interface value, the sum of two half cells of the same material, is $27.33$~W/K. The interface is $25\,\%$ too weak, which adds an artificial thermal resistance along the interface. \todo{on interface rows add the two half-cell conductances, and do not process that row a second time in the layer loop}
+
+    \paragraph{Inputs.} All the layers must have the same \code{nx} as the first one: a layer with more columns throws \code{ArrayIndexOutOfBoundsException} and a layer with fewer leaves the last columns of the grid unlinked in its rows. An empty list throws \code{NoSuchElementException}. The materials are the \code{Material} constants, of which only the conductivity is used.
+
+    \section{Heat exchanger}
+
+    \code{HeatExchanger} models two fluid streams exchanging heat through a wall, discretised into $N$ axial segments (the argument \code{points}). Its four interface nodes, the inlet and outlet of each stream, must be in both the thermal and the hydraulic domains. It creates its internal nodes, $3N-2$ of them: $N$ wall nodes (thermal) and $N-1$ intermediate fluid nodes per stream (thermal and hydraulic). Each stream is then a chain of $N+1$ nodes from its input to its output node, as in the figure of the source: wall node $i$ is coupled to the nodes number $i$ of the two chains.
+
+    The constructor takes the specific heats $c_{p,1}, c_{p,2}$, the total film conductances $hA_1, hA_2$ on each side of the wall, and the total hydraulic resistances $R_1, R_2$ [Pa$\cdot$s/kg] of the streams. It divides them per segment:
+    \begin{equation}
+        hA_{\text{seg}}=\frac{hA}{N}, \qquad G_{\text{seg}}=\frac{N}{R}.
+    \end{equation}
+    \begin{description}
+        \item[Hydraulics.] Each segment of a chain is a linear resistor, $\dot m=G_{\text{seg}}(P_k-P_{k+1})$, stamped as a link in the hydraulic domain. The flow is therefore laminar (proportional to the pressure drop), the same in every segment, and fixed by the pressures imposed on the two ends of the chain. A negative pressure drop is a flow in the opposite direction. The stream 2 flows against stream 1 (counter-flow) when its pressures are chosen so that $\dot m_2<0$: in the check below, its input node is at the low pressure.
+        \item[Advection.] In every segment the flow carries $\dot m\,c_p\,T$ from the upstream to the downstream node, with the mass flow recomputed from the frozen pressures: $g=G_{\text{seg}}(P_k-P_{k+1})\,c_p$. Segments with $|g|<10^{-12}$ are skipped, which is what happens in the first iteration, when all the pressures are $0$. The direction is chosen by the sign of $g$, as for \code{Convection}.
+        \item[Wall coupling.] Each wall node is joined to the fluid node of the same index on each stream by a conductance $hA_{\text{seg}}$. The wall has no conduction along its length and no capacitance.
+    \end{description}
+    The \code{getInterfaceNodes()} lists the four ports. The constructor does not check that $R>0$ (a zero resistance gives an infinite conductance), nor the other values.
+
+    \paragraph{Outlet defect.} The advection of a segment writes the energy leaving the upstream node (a diagonal term) and the energy entering the downstream node (an off-diagonal term). The node where the stream leaves the chain (the last one, or the first one for a reversed flow such as stream 2 in counter-flow) has no downstream segment, so it receives the incoming term but nothing for its own outflow. Its row then reads $-g\,T_{N-1}=0$, with no entry on its own column: the equation is inconsistent, and the system is solved in the least-squares sense, which pulls the neighbouring temperatures towards zero. The component does not provide this outflow term, so it would have to come from whatever the outlet node feeds. The only components that stamp such a term are another \code{HeatExchanger} fed by that node, and \code{Convection}, which cannot be built (see above); a single exchanger between reservoirs is therefore not solved correctly. Run with the pressures imposed through reservoirs and the inlet temperatures through reservoirs of conductance $10^6$, the heat exchanger of the check ($c_p=4180$ J/(kg$\cdot$K), $hA=8360$ W/K per side, $R=1$, $\Delta P=1$ and thus $\dot m=1$~kg/s on each side, with $N=4$ to $16$) returned temperatures such as $-26$~K, $5.5$~K and $26$~K at the hot inlet of a stream that enters at $400$~K, and not at all stable with $N$, with no error. The hydraulic solution was right ($P=1$ and $0$, so $\dot m=1$~kg/s).
+
+    To check the diagnosis, the outflow term was added on a scratch copy: at the node where the stream leaves the chain, add $|g|$ at the diagonal, which closes the energy balance. The results then follow the theory. For equal capacity rates $C=\dot m c_p=4180$~W/K and a series conductance $UA=1/(1/hA_1+1/hA_2)=4180$~W/K, the counter-flow exchanger has $\text{NTU}=UA/C=1$, an effectiveness $\varepsilon=\text{NTU}/(1+\text{NTU})=0.5$, and both outlets at $350$~K. The scratch copy gave a hot outlet of $361.0$~K for $N=4$ and $351.6$~K for $N=16$, converging to the analytic value as $N$ grows (the discretisation is first-order upwind). \todo{stamp the outflow term of the outlet node in \code{stampAdvectionChain}, and add a test against the counter-flow NTU formula}
+
+    \paragraph{Pump.} \code{Pump} is an empty class, a placeholder in \code{nodal.complex}.
+
+    \paragraph{Tests.} \todo{no test of the library is part of the archive; the checks reported here (a damper heating a node, a gear, radiation against the exact balance, the plate interface conductances, the exchanger against the NTU formula) can become the first tests}
+
+\end{document}

@@ -1,0 +1,25 @@
+%! Author = RealAntEngineer
+%! Date = 06/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    % The Simulation subpart: the nodal simulation framework (package foundation.simulation).
+    % First the framework itself (model, nodes, components, solver), then the components built on it.
+    \subpart{Simulation}
+
+    \subfile{model}
+
+    \subfile{nodes}
+
+    \subfile{components}
+
+    \subfile{solving}
+
+    \subfile{library}
+
+    \subfile{materials}
+
+\end{document}

@@ -1,0 +1,86 @@
+%! Author = RealAntEngineer
+%! Date = 06/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through simulation.tex / foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Model and solver}
+    \label{ch:solving}
+
+    The \code{SimulationModel} holds the nodes and components; the \code{SteadyStateSolver} runs the outer iteration; each \code{ModelType} knows how to solve its own domain.
+
+    \section{The model}
+
+    \code{SimulationModel} keeps a map from \code{ModelType} to a \code{DomainModel} (created on demand by \code{domain(type)}), the list of components, and the \emph{solve order}, which is the constant list \code{MECHANICAL}, \code{HYDRAULIC}, \code{THERMAL}. The three calls of the API are \code{addNode}, \code{addComponent} and, after \code{SteadyStateSolver.solve(model)}, the \code{getValue} of the nodes.
+
+    \paragraph{DomainModel.} One per domain: the list of the nodes of the domain, with their order, which fixes their rows. \code{rebuildContext()} is called at the start of each iteration. It creates a new \code{SimulationContext} (a matrix and a right-hand side of the size of the node list), gives each node its index, and writes the identity rows of the \code{FixedValueNode}s. The matrix is a \code{DynamicCSRMatrix}, a compressed-row sparse matrix that accepts \code{add} on any entry. The constructor of \code{SimulationContext} can also build a \code{DenseMatrix}, but \code{DomainModel} always asks for the sparse one. A new matrix is allocated at every iteration.
+
+    \section{The outer iteration}
+
+    \code{SteadyStateSolver.solve(model)} repeats, at most \code{MAX_ITER}~$=50$ times:
+    \begin{enumerate}
+        \item \textbf{Rebuild.} For each non-empty domain, in the solve order, call \code{rebuildContext()}: a fresh zero matrix and right-hand side, new indices, identity rows for the fixed nodes.
+        \item \textbf{Stamp.} Every component stamps into the map of the contexts.
+        \item \textbf{Solve.} For each non-empty domain, in the solve order, remember the values of its nodes, call \code{type.solve(domain, components)}, and measure the largest change of a value.
+        \item \textbf{Check.} If the largest change over all the domains is below \code{TOLERANCE}~$=10^{-3}$, stop.
+    \end{enumerate}
+    \begin{figure}[ht]
+        \centering
+        \begin{tikzpicture}[node distance=8mm and 9mm, box/.style={draw, rounded corners, minimum width=20mm, minimum height=9mm, align=center, font=\footnotesize}, >={Stealth[length=2mm]}]
+            \node[box] (r) {rebuild\\contexts};
+            \node[box, right=of r] (s) {stamp all\\components};
+            \node[box, right=of s] (v) {solve each\\domain};
+            \node[box, right=of v] (c) {largest\\change $<10^{-3}$?};
+            \draw[->] (r) -- (s);
+            \draw[->] (s) -- (v);
+            \draw[->] (v) -- (c);
+            \draw[->] (c.south) -- ++(0,-8mm) -| node[pos=0.25, below, font=\footnotesize] {no, at most 50 times} (r.south);
+            \draw[->] (c.north) -- ++(0,6mm) node[above, font=\footnotesize] {yes: done};
+        \end{tikzpicture}
+        \caption{One outer iteration of \code{SteadyStateSolver}.}
+        \label{fig:outer}
+    \end{figure}
+
+    \paragraph{What the order means.} All the stamping of an iteration comes \emph{before} any solve. A component that reads a foreign domain therefore always reads the value of the \emph{previous} iteration, whatever the solve order: when the thermal domain is stamped, the mechanical domain of the same iteration has not been solved yet. The solve order has no effect on the coupling. The scheme is a Jacobi iteration across the domains (each uses the old values of the others), not a Gauss--Seidel one. A coupling that goes from one domain to another needs at least two iterations to show, and the more strongly the domains feed each other the more iterations the convergence needs.
+
+    \paragraph{Convergence.} The criterion is a change of the values, not a residual, and it is absolute and common to all the domains: $10^{-3}$ is a thousandth of a kelvin, of a radian per second, and of a pascal. Reaching \code{MAX_ITER} is not reported: \code{solve} returns \code{void}, with no flag and no exception. A model that does not converge, or whose linear systems are wrong, returns its last values silently (a heat exchanger with an incomplete equation returned $-26$~K for a stream entering at $400$~K, with no message; see the library chapter).
+
+    \section{Solving one domain}
+
+    The strategy of each domain is the method \code{solve(domain, components)} of the enum constant. Each one does the same: take the current values $x_0$ of the nodes as an initial guess, solve $A x = b$ with \code{LeastSquare.solve(A, b, x0, 5000, 1e-3f)}, and write the result back to the nodes by their index. \code{LeastSquare} is an LSQR solver (Paige and Saunders), which minimises $\lVert Ax-b\rVert$ and needs only the products $Ax$ and $A^{\top}y$. The code does not say why it was chosen; it copes with matrices that are not symmetric (advection) and not positive definite (the gear adds a saddle-point row), which a conjugate-gradient method would not. The stopping rule is an absolute estimate of the residual below $10^{-3}$, or $5000$ iterations. The number of iterations it returns is ignored.
+    \begin{itemize}
+        \item \textbf{Warm start.} The initial guess is the current node values, so a model re-solved after a small change starts close to the solution.
+        \item \textbf{Singular systems.} A domain without any fixed node has a singular matrix (all the values can be shifted together). LSQR started from $x_0$ then keeps the part of $x_0$ that the matrix cannot change, so the result depends on the initial values.
+        \item \textbf{Not converging.} LSQR does not signal failure to the caller; the least-squares solution of an inconsistent system is returned as if it were a solution.
+    \end{itemize}
+
+    \paragraph{The mechanical domain does not update (defect).} The \code{THERMAL} and \code{HYDRAULIC} cases call \code{LeastSquare.solve(matrix, rhs, x0, \dots)}, in the order $(A, b, x_0)$ that the method expects. The \code{MECHANICAL} case calls it as \code{solve(matrix, x0, rhs, \dots)}: the starting values are passed as the right-hand side and the right-hand side as the unknown. The solution is then written into the array of the right-hand side, and the values that are written back to the nodes are the unchanged \code{x0}. The mechanical domain therefore never updates: with a shaft joined to a fixed $100$~rad/s through a conductance of $2$ and to a fixed $0$ through $1$, the shaft stays at $0$ instead of $66.67$~rad/s, and a gear with ratio $2$ whose input is fixed at $100$~rad/s leaves its output at $0$ instead of $200$. With the two arguments swapped, on a scratch copy, the same models give $66.667$ and $199.999\ldots$. A \code{RotationalDamper} between fixed shafts is not affected (it only reads their fixed values). \todo{swap the two arguments in the \code{MECHANICAL} case of \code{ModelType.solve}, and add a test of a free shaft and of a gear}
+
+    The comment of the package says the mechanical domain uses Newton--Raphson to handle quadratic losses. It does not; all three domains use LSQR, and the quadratic loss of the damper is handled by the outer iteration (it is injected as a source from the previous velocities).
+
+    \section{Boundary conditions and loads}
+
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            To impose \dots & Use \\
+            \midrule
+            a value on a node of one domain & a \code{FixedValueNode} in place of the \code{UnknownNode} \\
+            a flow into a node & a \code{Source} on an unknown node \\
+            a value on a node of several domains & reservoirs: a \code{FixedValueNode} per domain joined by a \code{LinearLink} of very large conductance \\
+            a relation $r\,x_a=x_b$ & a gear (a \code{ConstraintNode} and one row) \\
+            \bottomrule
+        \end{tabularx}
+        \caption{How to constrain a network.}
+        \label{tab:bc}
+    \end{table}
+    A domain whose unknowns have no connection to any fixed value is singular, and one whose sources do not balance cannot be in a steady state (a heat source with no path to a fixed temperature has no solution). The solver does not detect either.
+
+    \paragraph{Tests.} \todo{no test of the model or the solver is part of the archive; the checks above are a start (a two-resistance chain, a free shaft, a gear)}
+
+\end{document}

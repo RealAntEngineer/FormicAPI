@@ -1,0 +1,102 @@
+%! Author = RealAntEngineer
+%! Date = 06/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through simulation.tex / foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{The nodal model}
+
+    The package \code{foundation.simulation} solves steady-state networks. A system is described as a graph: \emph{nodes} carry a scalar value (a temperature, a speed, a pressure), and \emph{components} relate the values of the nodes they touch (a conduction path, a damper, a heat exchanger). The engine does not know what a temperature is. It assembles one linear system per physical domain from the components, solves it, and repeats until the coupling between domains stops changing. The same classes therefore describe a heat network, a drive train or a pipe network, and a system that mixes them.
+
+    \section{The conductance relation}
+
+    In every domain the basic relation between two nodes $a$ and $b$ is the same,
+    \begin{equation}
+        \text{flow} = G\,(x_a - x_b),
+        \label{eq:conductance}
+    \end{equation}
+    with $G$ a conductance and $x$ the value of the node (the \emph{potential}). Table~\ref{tab:domains} gives the meaning in each domain. The domains are the constants of the enum \code{ModelType}, which carries the two names as strings for logging.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Domain & Potential $x$ & Flow \\
+            \midrule
+            \code{THERMAL} & temperature [K] & heat flux [W] \\
+            \code{MECHANICAL} & angular velocity [rad/s] & torque [N$\cdot$m] \\
+            \code{HYDRAULIC} & pressure [Pa] & mass flow [kg/s] \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The three domains. In each one $G$ is the conductance that makes equation~\eqref{eq:conductance} dimensionally correct: W/K, N$\cdot$m$\cdot$s/rad, and kg/(s$\cdot$Pa).}
+        \label{tab:domains}
+    \end{table}
+
+    A node $i$ is in equilibrium when the flows that leave it balance what is injected into it. Summed over the components that touch $i$ this gives one equation per node,
+    \begin{equation}
+        \sum_j G_{ij}\,(x_i - x_j) = b_i ,
+        \label{eq:balance}
+    \end{equation}
+    where $b_i$ is the source at the node (heat injected, an external torque). All the equations of a domain together are the linear system
+    \begin{equation}
+        A\,x = b ,
+    \end{equation}
+    with one row and one column per node. A conductance $G$ between two unknown nodes adds $+G$ to both diagonal entries and $-G$ to both off-diagonal ones, which makes $A$ a weighted graph Laplacian. A node whose value is imposed (a boundary condition) is replaced by an identity row, $x_i = \text{value}$. Components other than plain conductances add other terms: advection (a flow that carries a quantity) is not symmetric, and a kinematic constraint adds a row of its own. The sign convention is the one of equation~\eqref{eq:balance}: a positive source raises the value of its node.
+
+    \section{A first network}
+
+    A wall of two resistances between a hot and a cold side, $400$~K and $300$~K, with the middle temperature unknown:
+    \begin{lstlisting}
+SimulationModel m = new SimulationModel();
+Node hot  = m.addNode(new FixedValueNode(ModelType.THERMAL, 400));
+Node mid  = m.addNode(new UnknownNode(ModelType.THERMAL));
+Node cold = m.addNode(new FixedValueNode(ModelType.THERMAL, 300));
+m.addComponent(new LinearLink(hot, mid, ModelType.THERMAL, 2.0));   // W/K
+m.addComponent(new LinearLink(mid, cold, ModelType.THERMAL, 1.0));  // W/K
+SteadyStateSolver.solve(m);
+double t = mid.getValue(ModelType.THERMAL);
+    \end{lstlisting}
+    The balance at the middle node is $2(T-400)+1(T-300)=0$, so $T=1100/3=366.67$~K, and the code above returns $366.666\ldots$~K. The rest of this subpart explains each call: the nodes (chapter~\ref{ch:nodes}), the components and how they write into the system (chapter~\ref{ch:components}), and the model and the solver (chapter~\ref{ch:solving}).
+
+    \section{Several domains}
+
+    A node may take part in several domains and then has one value and one matrix row in each: a piece of fluid has a pressure (hydraulic) and a temperature (thermal). A component may also span several domains. A rotational damper turns the speed difference of two shafts (mechanical) into heat released at a thermal node. A heat exchanger needs the mass flow of two pipes (hydraulic) to compute the heat carried by the fluid (thermal).
+
+    The domains are solved one by one. Where a component needs a value from a domain other than the one it is writing into, it reads the value left by the \emph{previous} outer iteration, which is frozen during the current one. Repeating the iteration until nothing changes resolves the coupling. This staggered scheme is a fixed-point iteration, and its limits are discussed with the solver.
+
+    \section{Content of the package}
+
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Package & Content \\
+            \midrule
+            \code{nodal} & \code{ModelType} (the domains and how each is solved), \code{SteadyStateSolver} \\
+            \code{nodal.core} & \code{Node}, \code{UnknownNode}, \code{FixedValueNode}, \code{ConstraintNode}; \code{SimulationComponent}, \code{SingleDomainComponent}, \code{LinearLink}, \code{Source}; \code{SimulationModel}, \code{DomainModel}, \code{SimulationContext} \\
+            \code{nodal.linear.mechanical} & \code{RotationalDamper}, \code{Gear} \\
+            \code{nodal.linear.thermal} & \code{Radiation}, \code{Convection}, \code{PlateNodeHelper} \\
+            \code{nodal.complex} & \code{HeatExchanger}, \code{Pump} (an empty class) \\
+            \code{material} & \code{Material} and the \code{MaterialField} classes \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The classes of \code{foundation.simulation}.}
+        \label{tab:sim-packages}
+    \end{table}
+    The framework is domain-agnostic (nothing in the core refers to Minecraft), and it has three design rules, stated in the package documentation: the physical meaning is carried by \code{ModelType} and not by separate class hierarchies; assembling the matrix (\emph{stamping}) is separate from solving it; and stamping is purely additive, so that components sharing a node accumulate correctly.
+
+    \section{Scope}
+
+    \begin{itemize}
+        \item \textbf{Steady state only.} There is one solver, \code{SteadyStateSolver}. \code{UnknownNode} stores a capacitance for each domain (thermal capacity, compressibility, inertia), but nothing in the archive reads it. A transient solver is not implemented.
+        \item \textbf{Linear per domain.} Each domain is solved as one linear system. Nonlinear terms (radiation, the heat of a damper, advection with a flow that depends on a pressure) are handled by the outer iteration, which linearises them around the previous values.
+        \item \textbf{No tests and no examples.} Nothing in the archive uses the package or tests it. All the behaviours described in this subpart were checked by building small models and running the sources.
+    \end{itemize}
+    The package comments and the code disagree in a few places, which the chapters point out as they come: the comment of the package says the mechanical domain uses Newton--Raphson (it uses the same least-squares solver as the others, and in the archive it does not update its nodes at all, see chapter~\ref{ch:solving}), and that ready-made hydraulic components exist (the generic \code{LinearLink} is the only hydraulic component).
+
+\end{document}

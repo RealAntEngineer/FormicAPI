@@ -1,18 +1,18 @@
 %! Author = RealAntEngineer
 %! Date = 05/11/2026
 
-% Compiles alone (borrowing the preamble of main.tex) or through content.tex / main.tex
+% Compiles alone (borrowing the preamble of main.tex) or through thermodynamics.tex / foundation.tex / main.tex
 \documentclass[../../main.tex]{subfiles}
 
 \begin{document}
 
     \chapter{Fluid states}
 
-    The simulation part describes a real gas, water so far, by its thermodynamic state and moves that state through the processes of a machine: an expansion in a turbine, a compression, a heating, the mixing of two flows. It lives in the package \code{content.thermal_utilities} and is written for a game: single precision, tables loaded from data packs, and a defined answer even when a lookup fails. This chapter gives the vocabulary (the state, the phases, the interface of an equation of state); the next one the implementations, and the last the processes.
+    The thermodynamics subpart describes a real gas, water so far, by its thermodynamic state and moves that state through the processes of a machine: an expansion in a turbine, a compression, a heating, the mixing of two flows. It is written for a game: single precision, tables, and a defined answer even when a lookup fails. This subpart belongs to the foundation, so it describes the physics and the data structures and leaves everything that depends on Minecraft (data packs, packets, events) to the content document. \todo{in the archive these classes are in \code{content.thermal_utilities} and import Minecraft types (the NBT codec of the state, the reload listeners and packets of \code{FullTableBased}, the \code{FluidType} of \code{MutableFluidType}); move the physics here and keep those in the content layer} This chapter gives the vocabulary (the state, the phases, the interface of an equation of state); the next one the implementations, and the last the processes.
 
     \section{Variables and units}
 
-    A state is fixed by two intensive variables. The pair used everywhere is the pressure $P$ and the specific enthalpy $h$, as the comment of \code{EOS} says (``main definition is Pressure, enthalpy, could also be P, S''). The entropy $s$, the temperature $T$ and the vapour quality $x$ are functions of that pair, read from tables. The pair $(P,s)$ is the second way in, used to find the enthalpy after an isentropic change. All values are \code{float}. The units, from the defaults and the plot labels, are pascal for $P$, joule per kilogram for $h$ and kelvin for $T$; the entropy is probably in J/(kg$\cdot$K) (see the chapter on plotting). They are the internal units: the display units of the player are a separate setting (the Units part). The vapour quality is a fraction from $0$ to $1$.
+    A state is fixed by two intensive variables. The pair used everywhere is the pressure $P$ and the specific enthalpy $h$, as the comment of \code{EOS} says (``main definition is Pressure, enthalpy, could also be P, S''). The entropy $s$, the temperature $T$ and the vapour quality $x$ are functions of that pair, read from tables. The pair $(P,s)$ is the second way in, used to find the enthalpy after an isentropic change. All values are \code{float}. The units, from the defaults and the plot labels, are pascal for $P$, joule per kilogram for $h$ and kelvin for $T$; the entropy is probably in J/(kg$\cdot$K) (see the chapter on plotting). They are the internal units: the display units of the player are a separate setting (the Units subpart). The vapour quality is a fraction from $0$ to $1$.
 
     \section{Phases}
 
@@ -39,7 +39,7 @@
         \caption{The methods of \code{EOS}.}
         \label{tab:eos}
     \end{table}
-    \code{getPhases()} takes no argument, so it cannot describe a state as written. No class of the archive implements \code{EOS}. \code{MutableFluidType}, a NeoForge \code{FluidType} that keeps an \code{EOS}, is the only user, and \code{MutableFluidStack} is an empty placeholder (its \code{extends FluidStack} is commented out). \todo{say how a fluid is meant to carry its state, and give \code{getPhases} the pressure and enthalpy it needs}
+    \code{getPhases()} takes no argument, so it cannot describe a state as written. No class of the archive implements \code{EOS}. \code{MutableFluidType}, a NeoForge \code{FluidType} that keeps an \code{EOS} (it belongs to the content layer), is the only user, and \code{MutableFluidStack} is an empty placeholder (its \code{extends FluidStack} is commented out). \todo{say how a fluid is meant to carry its state, and give \code{getPhases} the pressure and enthalpy it needs}
 
     \section{The state object}
 

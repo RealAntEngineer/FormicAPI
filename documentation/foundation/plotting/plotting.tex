@@ -1,5 +1,5 @@
 %! Author = RealAntEngineer
-%! Date = 05/11/2026
+%! Date = 06/11/2026
 
 % Compiles alone (borrowing the preamble of main.tex) or through foundation.tex / main.tex
 \documentclass[../../main.tex]{subfiles}
@@ -8,11 +8,31 @@
 
     \subpart{Plotting}
 
-    \chapter{The SimplePlot interface}
+    \chapter{Plots of data}
 
-    Plots are made to check data, not to be shown in the game: they write an image file, with the points of one or more series. The drawing is done by \code{SimplePlot} of the package \code{foundation.plotting}, whose source is not in the archive. What follows describes the interface as the code uses it, and the one client of it that is present, the \code{Plotting} class of the thermodynamic utilities, which draws lines of constant entropy of the water tables. \todo{document \code{SimplePlot} itself: how a figure is rendered (an image library or a hand-written rasteriser), the axes, the legend, the colours and where \code{save} writes}
+    The package \code{foundation.plotting} writes images to check data: it is made for debugging and for tests, not for display in the game. It has five classes, grouped by what they draw (table~\ref{tab:plotting-classes}). Everything is built on the Java 2D classes of the JDK (\code{java.awt}, \code{javax.imageio}) and does not depend on Minecraft; the exception is \code{LiveChartWindow}, which needs the XChart library.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Class & Output folder & Draws \\
+            \midrule
+            \code{SimplePlot} & \code{plots/} & curves $y(x)$, linear or logarithmic axes \\
+            \code{Field2DRenderer} & \code{test-output/} & a heatmap of a scalar field on a grid \\
+            \code{VectorFieldRenderer} & \code{test-output/} & the speed of a vector field and arrows \\
+            \code{StreamlineRenderer} & \code{test-output/} & the speed of a vector field and streamlines \\
+            \code{LiveChartWindow} & \code{test-output/} & a live XChart window, with snapshots \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The classes of the plotting package. The folders are relative to the working directory of the process.}
+        \label{tab:plotting-classes}
+    \end{table}
 
-    A plot is built with chained calls and written once. The calls used by the code are given in table~\ref{tab:simpleplot}.
+    \section{SimplePlot}
+
+    \code{SimplePlot} is a small plotting tool in the style of Matplotlib: configure a plot with chained calls, add series, and save a PNG.
     \begin{table}[ht]
         \centering
         \small
@@ -21,23 +41,45 @@
             \toprule
             Call & Effect \\
             \midrule
-            \code{new SimplePlot()} & an empty plot \\
-            \code{title(String)} & the title \\
-            \code{xlabel(String)}, \code{ylabel(String)} & the axis labels \\
-            \code{yLog(boolean)} & a logarithmic vertical axis \\
-            \code{width(int)}, \code{height(int)} & the size of the image, in pixels \\
-            \code{addSeries(name, xs, ys)} & one named curve, from two \code{List<Double>} of the same length \\
-            \code{save(String)} & writes the image to the given file name \\
+            \code{title(s)}, \code{xlabel(s)}, \code{ylabel(s)} & the texts; empty by default \\
+            \code{xLog(b)}, \code{yLog(b)} & a logarithmic axis ($\log_{10}$); linear by default \\
+            \code{width(n)}, \code{height(n)} & the image size in pixels; $800\times600$ by default \\
+            \code{showLegend(b)} & draw the legend; \emph{off} by default \\
+            \code{addSeries(name, xs, ys)} & add a curve from two \code{List<Double>} \\
+            \code{save(fileName)} & write \code{plots/fileName} \\
             \bottomrule
         \end{tabularx}
-        \caption{The part of \code{SimplePlot} used in the archive.}
+        \caption{The interface of \code{SimplePlot}; the setters return the plot, so they chain.}
         \label{tab:simpleplot}
     \end{table}
-    A series is given as two lists, $x$ then $y$, so the data is first collected into \code{ArrayList<Double>} and the points are boxed. This is fine for the few hundred points of a check, and not meant for large data sets.
+
+    \paragraph{Rendering.} The image has a white background, black axes, and a fixed margin of $60$ pixels. The range of each axis is the minimum and maximum over \emph{all} the series, found as they are added; \code{NaN} values are ignored in the range and the points with a \code{NaN} are skipped when drawing, and the curve is drawn as segments between consecutive valid points (a gap in the data is bridged). There are $10$ ticks per axis (equally spaced in the logarithm on a logarithmic axis), written in scientific notation above $10^4$ or below $10^{-2}$. The color of a series comes from a sine and a cosine of its index, which is deterministic but not designed to be distinguishable. The legend, when enabled, lists the series names at the top right.
+
+    \paragraph{Limits.}
+    \begin{itemize}
+        \item The legend is off by default, so a plot with several series is unlabeled unless \code{showLegend(true)} is called.
+        \item On a logarithmic axis the values are not checked: a value $\le 0$ gives \code{NaN} or $-\infty$ in the normalised position and a wrong or missing point. An infinite value passes the \code{NaN} test and breaks the range.
+        \item Two lists of different lengths are not detected when added: a shorter $y$ list fails while drawing, and a longer one is silently cut.
+        \item \code{save} catches every exception and prints its stack trace, so a failed save does not stop the program and does not report to the caller; on success it prints the absolute path of the file. The folder \code{plots} is created if needed.
+    \end{itemize}
+
+    \section{Field renderers}
+
+    The three renderers take fields as \code{double[nx][ny]}, with the first index along $x$, and write into \code{test-output/}. Row $j=0$ is drawn at the bottom of the image. The image is one pixel per cell, plus a colour bar of $80$ pixels on the left with five labelled ticks (\code{drawScale}). The colour map \code{heatmap(t)} goes from dark blue at $t=0$ through cyan, green and yellow to red at $t=1$, piecewise linear.
+
+    \paragraph{Field2DRenderer.} \code{saveHeatmap(field, file[, interpolation])} draws a scalar field, normalised between its minimum and maximum. The interpolation is \code{BILINEAR} (default) or \code{NEAREST}, which keeps the blocky look of the cells. The class also exports the helpers the other renderers use: \code{heatmap}, \code{bilinear} and \code{drawScale}. When all the values are equal the normalisation divides by zero, and the image is black (no error); the vector and streamline renderers guard this case, this one does not. \todo{treat the constant field like the other renderers}
+
+    \paragraph{VectorFieldRenderer.} \code{saveVectorField(u, v, file[, spacing, arrowLength, arrowHeadSize])} draws the speed $\sqrt{u^2+v^2}$ as a heatmap and, on top of it, an arrow every \code{spacing} cells ($8$ by default). The arrows all have the same length, \code{arrowLength}$\,\times\,$\code{spacing} pixels ($0.45$ by default), and show the direction only; the speed is read from the colour. A cell where the speed is not finite or is negligible gets no arrow, and a non-finite value is drawn white in the heatmap. The two arrays must have the same shape, otherwise \code{IllegalArgumentException}.
+
+    \paragraph{StreamlineRenderer.} \code{saveStreamlines(u, v, file[, stepSize, maxSteps, minDistance])} draws the speed and a set of streamlines, with defaults $0.25$, $5000$ steps and a distance of $10$ cells. The lines are integrated with the classical fourth-order Runge--Kutta scheme, from seeds chosen in two passes: first along the four edges of the domain every \code{minDistance}, keeping only the seeds where the flow enters; then in the interior, repeatedly at the point farthest from the existing lines, which finds recirculation zones that no line from the boundary reaches. A candidate is accepted only if it is at least \code{minDistance} from the existing lines; once a line is accepted it may come arbitrarily close to others. The velocity is interpolated bilinearly. The step is applied to the \emph{interpolated velocity as it is} (it is not normalised), so \code{stepSize} is a step in the unit of time of the field, and a displacement of \code{stepSize}$\,\times\,$speed cells. With fields in cells per unit time of order one the default works; with a speed of $100$ the first step crosses $25$ cells, and with a speed of $10^{-3}$ a line of $5000$ steps covers a fraction of a cell. Scale the field before drawing it. \todo{normalise the velocity in \code{integrate} so that the step is a length in cells}
+
+    \section{LiveChartWindow}
+
+    \code{LiveChartWindow} wraps an XChart \code{XYChart} (\code{org.knowm.xchart}) to follow a long computation. If the machine has a display it opens a Swing window, and \code{repaint()} refreshes it after the series were updated; on a machine without one (a test server, continuous integration) it opens nothing, \code{repaint()} does nothing, and \code{saveSnapshot(name)} is the way to get the chart as a PNG, written under \code{test-output/}. It tests \code{GraphicsEnvironment.isHeadless()} once, in the constructor, and \code{isInteractive()} reports the result. The extension is added by XChart, so the name is passed without \code{.png}. No other class of the archive uses it, and the library it needs is not used elsewhere. \todo{list XChart among the dependencies of the build}
 
     \chapter{Isentropes of the water tables}
 
-    The \code{Plotting} class is marked client-only (\code{@OnlyIn(Dist.CLIENT)}). It has two methods, which draw one curve of constant specific entropy $s$ per value of an array, over a range of pressure:
+    The one client of the plotting package in the archive is the \code{Plotting} class of the thermodynamics (\code{content.thermal\_utilities}), which draws lines of constant entropy from the water tables of the Thermodynamics subpart with \code{SimplePlot}. It is marked client-only (\code{@OnlyIn(Dist.CLIENT)}), and is called by the command \code{/formicapi plotIsentropes} of the content layer. It has two methods, which draw one curve of constant specific entropy $s$ per value of an array, over a range of pressure:
     \begin{table}[ht]
         \centering
         \small
@@ -50,17 +92,18 @@
             \code{plotIsentropesPT(name, entropies, pMin, pMax)} & temperature, K & pressure, Pa (log) \\
             \bottomrule
         \end{tabularx}
-        \caption{The plots of the \code{Plotting} class. \code{name} is the title; the figures are $800\times 600$ and are saved as \code{isentropes_ph.png} and \code{isentropes_pt.png}.}
+        \caption{The plots of the \code{Plotting} class. \code{name} is the title; the figures are $800\times 600$ and are saved as \code{plots/isentropes_ph.png} and \code{plots/isentropes_pt.png}.}
         \label{tab:plotting}
     \end{table}
-    For each $s$ the pressure is swept from \code{pMin} upwards by a constant factor, $p \leftarrow 1.01\,p$, while $p \le \texttt{pMax}$, so the points are evenly spaced on the logarithmic axis, about $100\ln(p_{\max}/p_{\min})$ of them (some $925$ for $10^{3}$ to $10^{7}$~Pa). At each point the enthalpy comes from the table of entropy and pressure (\code{FullTableBased.getH}); for the $p$--$T$ plot the temperature is then read from it. A point that gives an exception or a value that is not finite is skipped without a message, and the series is named \code{s=...} with two decimals of the entropy. The saturation curve that was meant to be drawn on the $p$--$T$ plot is present in the source as a comment, as the equation of state it called is not in the archive.
+    For each $s$ the pressure is swept from \code{pMin} upwards by a constant factor, $p \leftarrow 1.01\,p$, while $p \le \texttt{pMax}$, so the points are evenly spaced on the logarithmic axis, about $100\ln(p_{\max}/p_{\min})$ of them (some $925$ for $10^{3}$ to $10^{7}$~Pa). At each point the enthalpy comes from the table of entropy and pressure (\code{FullTableBased.getH}); for the $p$--$T$ plot the temperature is then read from it. A point that gives an exception or a value that is not finite is skipped without a message, and the series is named \code{s=...} with two decimals of the entropy. The saturation curve that was meant to be drawn on the $p$--$T$ plot is present in the source as a comment, as the equation of state it called (\code{EOSLibrary}) does not exist in the archive.
 
     \paragraph{Known defects.}
     \begin{itemize}
         \item The $p$--$T$ plot calls \code{getT(getH(p, s), p)}, but \code{getT} takes the pressure first, then the enthalpy (\code{getT(P, H)}). The two arguments are swapped, so the temperature table is queried with the enthalpy as a pressure and the pressure as an enthalpy. This is read from the signatures, not run, as it needs the tables. \todo{swap the arguments to \code{getT(p, getH(p, s))}}
-        \item The sweep multiplies by $1.01$, so with \code{pMin} equal to $0$ or negative the loop never ends. The pressure must be positive.
+        \item The sweep multiplies by $1.01$, so with \code{pMin} equal to $0$ or negative the loop never ends. The pressure must be positive. The command accepts a \code{pMin} of $0$ (its minimum is $0$).
+        \item \code{showLegend} is not called, so the curves of different entropies cannot be told apart in the image, although each series has its name.
         \item The entropy label is written \code{kJ/kg·K}, while the enthalpy axis is in J/kg and the default entropy of the table code is $350$, a number of the size of a few hundred in J/(kg$\cdot$K) for liquid water. The label is probably wrong by a factor $1000$. \todo{check the unit of the entropy table and fix the label}
-        \item The file name is fixed, so each call replaces the previous image, and the path is relative. \todo{where the file ends up depends on \code{SimplePlot.save}}
+        \item The file name is fixed, so each call replaces the previous image.
         \item If a table is not loaded, \code{FullTableBased} does not throw but logs a warning and returns a constant (see the chapter on equations of state), so the plot is a flat line and the log receives a warning at every point, some hundreds per curve.
     \end{itemize}
 

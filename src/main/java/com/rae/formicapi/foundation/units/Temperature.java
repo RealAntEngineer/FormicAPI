@@ -13,8 +13,11 @@ public enum Temperature implements IUnit {
         this.b = b;
     }
 
-    public float convert(float kelvin) {
+    public double convert(double kelvin) {
         return kelvin * a + b;
     }
 
+    public String convertWithSymbol(double mainUnitValue, NumberFormatter numFormat) {
+        return numFormat.evaluate(convert(mainUnitValue));
+    }
 }

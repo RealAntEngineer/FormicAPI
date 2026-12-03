@@ -1,0 +1,74 @@
+%! Author = RealAntEngineer
+%! Date = 06/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through simulation.tex / foundation.tex / main.tex
+\documentclass[../../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Components and stamping}
+    \label{ch:components}
+
+    A component is anything that relates the values of nodes. It does so by \emph{stamping}: adding its terms to the matrix $A$ and the right-hand side $b$ of the domains it belongs to. The interface \code{SimulationComponent} is the contract; \code{SingleDomainComponent} is the base of the common case; \code{LinearLink} and \code{Source} are the two generic components.
+
+    \section{The SimulationComponent interface}
+
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Method & Meaning \\
+            \midrule
+            \code{getDomains()} & the domains the component writes into \\
+            \code{getInternalNodes()} & nodes the component creates and owns (default: none); the model adds them \\
+            \code{getInterfaceNodes()} & nodes the caller must supply and connect (default: none); a documentation of the wiring, not used by the solver \\
+            \code{stamp(contexts)} & add the contribution to the matrices; called once per outer iteration \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The methods of \code{SimulationComponent}.}
+        \label{tab:component}
+    \end{table}
+
+    \paragraph{Interface and internal nodes.} The nodes a user passes to a constructor (the two ends of a link, the shafts of a gear) are \emph{interface nodes}. The user has to add them to the model, and nothing adds them automatically. The nodes the component creates for itself, such as the multiplier of a gear or the intermediate nodes of a heat exchanger, are \emph{internal nodes}: \code{SimulationModel.addComponent} registers them in the right domains, and the user never references them.
+
+    \paragraph{The stamping contract.} \code{stamp(contexts)} receives a map from \code{ModelType} to the freshly rebuilt \code{SimulationContext} of each domain \emph{present in the model}. The rules, from the interface documentation, are:
+    \begin{enumerate}
+        \item \textbf{Add, never set.} A component adds to the entries of $A$ and $b$, so that all the components touching a node accumulate. Matrices are zeroed by the model at each iteration, not by the components.
+        \item \textbf{Test for the context.} A domain is absent from the map when the model has no node of that type, so a component that spans several domains must check each context for \code{null}.
+        \item \textbf{Skip fixed rows.} A component stamps the row of a node only if \code{node.isUnknown(domain)}; the identity row of a fixed node must stay as it is.
+        \item \textbf{Frozen foreign values.} A value read from a domain other than the one being stamped is the value left by the previous outer iteration. The component must not solve or update nodes of another domain.
+    \end{enumerate}
+    The same value is also what a component reads \emph{from its own domain} when it linearises a nonlinear law (\code{Radiation} reads the temperatures of the previous iteration to compute its conductance).
+
+    \section{SingleDomainComponent}
+
+    Most components live in one domain. \code{SingleDomainComponent} fixes the plumbing: its \code{getDomains()} and \code{stamp(Map)} are \code{final}, the first returning the set of the single \code{getDomain()}, the second picking the context of that domain, and calling the subclass's \code{stamp(SimulationContext)} if the domain exists. A subclass implements \code{getDomain()} and \code{stamp(ctx)}.
+
+    \section{LinearLink}
+
+    \code{LinearLink(a, b, type, conductance)} is the link of equation~\eqref{eq:conductance}, in any domain. It adds
+    \begin{equation}
+        \begin{pmatrix} +G & -G \\ -G & +G \end{pmatrix}
+        \begin{pmatrix} x_a \\ x_b \end{pmatrix}
+    \end{equation}
+    but only the rows of unknown nodes: if $a$ is fixed its row is skipped, and the same for $b$; if both are fixed nothing is added. The conductance is documented as positive and is not checked, so a negative or zero value is accepted. The link is the building block of the plate grid (the \code{PlateNodeHelper}), of any thermal resistance, of a hydraulic resistance, of a rotational damper without heating, and of the reservoirs of the previous chapter.
+
+    \section{Source}
+
+    \code{Source(node, type, flux)} injects a constant flow into a node: it adds \code{flux} to the right-hand side of the row of the node. With the sign of equation~\eqref{eq:balance}, a positive flux raises the value. The source acts on an unknown node only: on a fixed node it is silently ignored (the row is the identity, and the source would be absorbed by the boundary). The flux is a constant of the component; a source that depends on a state is a new component (the damper of the library is an example).
+
+    \section{Writing a component}
+
+    \begin{enumerate}
+        \item Choose the base class: \code{SingleDomainComponent} for one domain, \code{SimulationComponent} for several.
+        \item Return the domains (\code{getDomain()} or \code{getDomains()}), the internal nodes, and the interface nodes.
+        \item In \code{stamp}, for each node, test \code{isUnknown}, read its index with \code{getId(domain)}, and \emph{add} to \code{ctx.matrix} (the \code{MutableMatrix} method \code{add(i, j, value)}) and to \code{ctx.rhs[i]}.
+        \item If the law is nonlinear, linearise it around the values read from the nodes: the model repeats the iteration until the values stop changing. The matrix can be not symmetric (advection is not).
+        \item If the component imposes a relation without a flow (a ratio, an equality), add an internal \code{ConstraintNode} and write its row; the gear of the library is the template.
+    \end{enumerate}
+
+    \paragraph{Tests.} \todo{no test of the components is part of the archive}
+
+\end{document}

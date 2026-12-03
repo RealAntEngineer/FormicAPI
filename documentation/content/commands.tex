@@ -1,0 +1,48 @@
+%! Author = RealAntEngineer
+%! Date = 06/11/2026
+
+% Compiles alone (borrowing the preamble of main.tex) or through content.tex / main.tex
+\documentclass[../main.tex]{subfiles}
+
+\begin{document}
+
+    \chapter{Commands and packets}
+
+    This chapter lists what the content layer registers in the game: the commands of the \code{/formicapi} family, and the two network packets of the table synchronisation.
+
+    \section{Commands}
+
+    \code{CommandsInit} registers one command tree, \code{/formicapi}, whose subcommands query the water tables of the thermodynamics subpart or draw their plots. All the arguments are floats with a minimum of $0$.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Command & Result \\
+            \midrule
+            \code{getS <P> <H>} & the entropy, \code{FullTableBased.getS(P, H)} \\
+            \code{getH <P> <S>} & the enthalpy, \code{FullTableBased.getH(P, S)} \\
+            \code{getT <P> <H>} & the temperature, \code{FullTableBased.getT(P, H)} \\
+            \code{getX <P> <H>} & the vapour quality, \code{FullTableBased.getX(P, H)} \\
+            \code{plotIsentropes <sMin> <sMax> <sStep> <pMin> <pMax>} & draws the isentropes of the water tables (chapter \emph{Isentropes of the water tables}) \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The subcommands of \code{/formicapi}. $P$ in pascal, $H$ in J/kg, $S$ in the unit of the entropy table.}
+        \label{tab:commands}
+    \end{table}
+    The four getters send the value back to the player. \code{plotIsentropes} builds the list of entropies from \code{sMin} to \code{sMax} in steps of \code{sStep}, and runs the two plots on the background executor of the game (\code{Util.backgroundExecutor()}), so the game is not blocked. It answers ``Isentrope plot generated!'' at once, before the plots exist; it does not report a failure of the plot.
+
+    \paragraph{Known defects.}
+    \begin{itemize}
+        \item The minimum of \code{sStep} is $0$, and a step of $0$ makes the stream of entropies infinite (each value equals the previous one and stays below \code{sMax}), so the command never finishes building its array. The same holds for a \code{pMin} of $0$ in the plot itself. \todo{use a strictly positive minimum for \code{sStep} and \code{pMin}}
+        \item The plot is drawn from a background thread, and the tables it reads can be replaced by a reload or a synchronisation while it runs.
+    \end{itemize}
+
+    \section{Packets}
+
+    \code{PacketInit} registers the two packets of the table synchronisation (chapter \emph{Data packs and synchronisation}) with the packet registry of Create's Catnip library, under the mod identifier and protocol version $1$: \code{SYNCH\_TABLES} (\code{FullTableBased.SynchTablesPacket}) and \code{CLEAR\_TABLES} (\code{FullTableBased.ClearTablesPacket}). The name of the packet in the network is the lower-case name of the constant. \code{register()} is called once at start-up.
+
+    \paragraph{Tests.} \todo{no test of this package is part of the archive}
+
+\end{document}

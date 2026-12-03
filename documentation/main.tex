@@ -8,15 +8,9 @@
 % Packages
 \usepackage{amsmath}
 \usepackage{amssymb}
-%\usepackage{etoc} % for local TOC
 \usepackage{booktabs}   % tables
 \usepackage{tabularx}
 \usepackage{tikz}       % the ordering figure in the GPU section
-
-\usepackage{titlesec}
-\usepackage{titletoc}
-\usepackage{titleps}
-
 \usetikzlibrary{arrows.meta, positioning, calc}
 
 % Chapters live in their own files (foundation/foundation.tex lists the ones of the Math part). `subfiles` lets each of them also be compiled on its
@@ -55,57 +49,61 @@
 }
 \ExplSyntaxOff
 
-
-\titleformat{\part}[display]{\normalfont\Huge\bfseries}%
-{\partname~\thepart}{1pc}{\Huge\bfseries}
-
-\titleclass{\subpart}{page}[\part]
-
+% ── Custom sectioning rank: \subpart ─────────────────────────────────────────────────────────────
+% A \subpart sits between \part and \chapter: it groups chapters inside a part. It is numbered A, B, C...
+% and restarts in every part. Built with titlesec: \titleclass declares the new level just below \part
+% (so \chapter and the levels under it move down by one), \titleformat/\titlespacing set the heading
+% (it starts a page, like \part and \chapter) and \titlecontents the line of the table of contents.
+%   \part{Foundation}
+%   \subpart{Math}
+%   \subfile{math/operators}  ...
+\usepackage{titlesec}
+\usepackage{titletoc}
+% chapter numbers restart in every part; hyperref anchors then need the part number to stay unique
+\counterwithin*{chapter}{part}
+\renewcommand{\theHchapter}{\thepart.\arabic{chapter}}
+\titleclass{\subpart}{top}[\part]
 \newcounter{subpart}
-
+\counterwithin*{subpart}{part}
 \renewcommand{\thesubpart}{\Alph{subpart}}
-\newcommand{\subpartname}{Subpart}
-
-\titleformat{\subpart}[display]{\normalfont\Large\bfseries}%
-{\subpartname~\thesubpart}{1pc}{\Huge\bfseries}
-
-\titlespacing{\subpart}{0pt}{0pt}{0pt}
-
-\titlecontents{subpart}[0pt]{\addvspace{1pc}\normalfont\bfseries}%
-{\thecontentslabel\enspace ---\enspace\large}%
-{\normalfont\large\bfseries}{\hspace{2em plus 1fill}\large\contentspage}
-
-
-
-
-
+\titleformat{\subpart}[display]{\centering\normalfont}
+    {\large\scshape Subpart \thesubpart}{1.2ex}{\huge\bfseries}
+\titlespacing*{\subpart}{0pt}{0.3\textheight}{0pt}
+\titlecontents{subpart}[1.8em]
+    {\addvspace{1.2em plus 1pt}\large\bfseries}
+    {\contentslabel{1.8em}}{\hspace*{-1.8em}}
+    {\hfill\contentspage}
+% \subpart adds one level, so the depths of numbering and of the table of contents move down by one:
+% 3 keeps what the document had before (chapter, section and subsection numbered and listed)
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{3}
+% PDF bookmarks: part (-1) > subpart (0) > chapter (1) > section (2) ... (hyperref numbers the levels)
+\makeatletter
+\AtBeginDocument{%
+    \def\toclevel@subpart{0}%
+    \def\toclevel@chapter{1}\def\toclevel@section{2}\def\toclevel@subsection{3}%
+    \def\toclevel@subsubsection{4}\def\toclevel@paragraph{5}}
+\makeatother
 
 % Document
 \title{\textbf{FormicAPI}\\[0.8em]\large Technical documentation}
 \author{RealAntEngineer}
 \date{\today}
 
-
-%\makeatletter
-%\show
-%\l@subpart
-%\makeatother
-
 \begin{document}
 
     % title page, then the front matter (table of contents) in roman numerals; the first chapter restarts at 1
+    \pagenumbering{roman}
     \maketitle
-    %\pagenumbering{roman}
+    \setcounter{page}{2}% the titlepage environment resets the counter to 1; the table of contents is page ii
 
     % All the parts appear after the second LaTeX pass (latexmk, or run pdflatex twice).
     \tableofcontents
     \clearpage
-    %\pagenumbering{arabic}
+    \pagenumbering{arabic}
 
-    \part{Foundation}
     \subfile{foundation/foundation}
 
-    \part{Content}
     \subfile{content/content}
 
 \end{document}

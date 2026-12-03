@@ -8,15 +8,13 @@
 \begin{document}
 
     % the table of contents lives in main.tex; keep one when this file is compiled on its own
-    %\localtableofcontents
+    \ifSubfilesClassLoaded{\tableofcontents}{}
 
-    % One file per chapter, in content/simulation/. The Simulation part opens here.
-    \part{Simulation}
+    % Content holds what depends on Minecraft. One file per chapter, in this folder.
+    \part{Content}
 
-    \subfile{thermodynamics/states}
+    \subfile{tables}
 
-    \subfile{thermodynamics/eos}
-
-    \subfile{thermodynamics/processes}
+    \subfile{commands}
 
 \end{document}

@@ -8,11 +8,13 @@
 \begin{document}
 
     % the table of contents lives in main.tex; keep one when this file is compiled on its own
+    \ifSubfilesClassLoaded{\tableofcontents}{}
 
-    %\localtableofcontents
+    % Two parts, Foundation and Content (content/content.tex). Inside Foundation each area is a \subpart
+    % (a custom rank between \part and \chapter, defined in main.tex); chapter numbers restart in each part.
+    % \subfile resolves a path relative to the file that contains it, whichever file is compiled.
+    \part{Foundation}
 
-    % One file per chapter, in foundation/math/. \subfile resolves a path relative to the file that
-    % contains it (operators.tex pulls in gpu.tex and cpu.tex), whichever file is compiled.
     \subpart{Math}
 
     \subfile{math/operators}
@@ -25,10 +27,13 @@
 
     \subfile{math/lagrangian}
 
-    % Units and Plotting are parts of their own: each file opens with \part.
-    %\subpart{Misc}
+    % Each of the following files opens with its own \subpart.
     \subfile{units/units}
 
     \subfile{plotting/plotting}
+
+    \subfile{thermodynamics/thermodynamics}
+
+    \subfile{simulation/simulation}
 
 \end{document}

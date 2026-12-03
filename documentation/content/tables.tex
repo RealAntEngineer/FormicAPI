@@ -8,7 +8,9 @@
 
     \chapter{Data packs and synchronisation}
 
-    The water tables of the thermodynamics part (chapter \emph{Equations of state}) are data, not code, and everything that brings them into the game depends on Minecraft: the reload of data packs, the events of the server and the network packets. Their path from a data pack to the player has three steps.
+    The water tables of the thermodynamics subpart (chapter \emph{Equations of state}) are data, not code, and everything that brings them into the game depends on Minecraft: the reload of data packs, the events of the server and the network packets. Their path from a data pack to the player has three steps.
+
+    The four water tables are data, not code. Their path from a data pack to the player has three steps.
 
     \paragraph{Loading.} \code{TwoDSparceTabulatedFunctionJsonLoader} (the spelling is the one of the code) is a NeoForge reload listener for a folder of the data pack, \code{sparce_tabulated_functions}. Each instance is made for one file, such as \code{formicapi:water/hp_to_t}; when resources reload it looks for that entry, decodes \code{table} (a map from $x$ to a map from $y$ to the value) and \code{clamp}, and replaces its function. A file that fails to decode is logged as an error and the previous function is kept. \code{FormicAPI} registers the four loaders of \code{FullTableBased} on the \code{AddReloadListenerEvent}. The full tables with steps have a loader of their own for the folder \code{tabulated_functions}, and the polynomials one for \code{polynomial_2d} (JSON, and an NBT variant).
 

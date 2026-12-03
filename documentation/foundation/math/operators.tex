@@ -16,8 +16,130 @@
 
     \section{Vector}
 
-    Interfaces for Integer and Real vectors. There is no generic Vector class on purpose, it would force the use of the wrapper and an array of Objects isn't contious in memory + it adds a pointer so it makes it 4 bytes heavier per elements. It would also create a lot of allocation and grabage collector pressure for no reason. it also breaks cache locality.
+        Interfaces for Integer and Real vectors. There is no generic Vector class on purpose, it would force the use of the wrapper and an array of Objects isn't contious in memory + it adds a pointer so it makes it 4 bytes heavier per elements. It would also put pressure on the garbage collector, with a lot of useless allocation.
 
+    The vectors are therefore small interfaces over \emph{primitive} storage: a \code{double[]}, a \code{float[]}, an \code{int[]}, a \code{boolean[]} on the CPU, or one buffer of the device on the GPU. An element is never an object. Code that works on a vector does not loop over its elements: it calls one operation of the vector, and the loop runs inside the implementation, on the host or on the device.
+
+    \subsection{Interfaces and implementations}
+
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Interface & CPU (\code{backend.cpu}) & GPU (\code{backend.gpu}) \\
+            \midrule
+            \code{Vector} & the base of all the others & \\
+            \code{RealVector} & \code{CpuDoubleVector}, \code{CpuFloatVector} & \code{GpuDoubleVector}, \code{GpuFloatVector} \\
+            \code{IntegerVector} & \code{CpuIntegerVector} & \code{GpuIntegerVector} \\
+            \code{BooleanVector} & \code{CpuBooleanVector} & \code{GpuBooleanVector} \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The vector interfaces (package \code{operators.vectors}) and their implementations.}
+        \label{tab:vectors}
+    \end{table}
+    \code{Vector} holds what every vector has: \code{size()}, \code{resize(n)}, \code{copy(x)} (this $\leftarrow x$, resizing this to the size of $x$), \code{copy()} (a new vector with the same values), \code{clear()} (all zero) and \code{internalCopy(src, dst, count)} (a copy of a range inside the same vector). \code{IntegerVector} adds \code{get} and \code{set}. \code{BooleanVector} adds \code{get}, \code{set}, \code{fill} and \code{gather}; it is mostly used as a liveness or inclusion mask next to real vectors (the alive flags of a particle system). \code{RealVector} carries the arithmetic. The word \emph{real} covers float and double alike: the interface is written in \code{double}, and the float implementations convert at the boundary and compute in single precision. The \code{CpuFloatVector}, for example, accumulates its \code{dot} in a \code{float}.
+
+    A vector is created by the constructor of its implementation, either with a size (zero filled) or around an existing array. The array constructors \emph{wrap} the array without copying it: a write through the vector is visible in the array and the other way round (checked: \code{arr[0]} is $9$ after \code{set(9, 0)}). The CPU classes also expose their array (\code{array()}). The GPU vectors need an executor before use (\code{setExecutor}, which also compiles the kernels once), throw \code{IllegalStateException} without it, and hold a device buffer that \code{close()} releases (they are \code{AutoCloseable}); the vector is unusable after that.
+
+    \subsection{Size, capacity and resize}
+
+    \code{size()} is the \emph{logical} size, not the length of the underlying array: a vector keeps its allocation when it shrinks. \code{resize(n)} changes the logical size and only reallocates when $n$ exceeds the capacity, so a vector that is resized often (the particle system of the Lagrangian chapter) does not allocate at each step. The interface promises that new elements read as zero when a vector grows. The two backends do not keep that promise in the same way:
+    \begin{itemize}
+        \item \textbf{GPU.} The buffer is zero filled on reallocation, and when the vector grows back inside its capacity the new range is zeroed explicitly, because the slots may hold values from before an earlier shrink.
+        \item \textbf{CPU.} The array is reallocated with \code{Arrays.copyOf} (zero filled) only when the capacity is exceeded. When the vector grows back inside its capacity nothing is cleared, and the slots show their old values: a vector of $(1,2,3,4)$ resized to $2$ and back to $4$ reads $(1,2,3,4)$, not $(1,2,0,0)$. A vector grown beyond its capacity reads zeros.
+    \end{itemize}
+    A caller that needs zeros after growing must call \code{clear()} or set the elements itself, as long as the CPU behaviour stands. \todo{zero the new range in the CPU \code{resize}, like the GPU one, or weaken the sentence of the interface}
+
+    Other consequences of the capacity: \code{clear()} zeroes the \emph{whole} array on the CPU, not only the first \code{size} elements; \code{copy()} duplicates the whole backing array (a vector of size $3$ with a capacity of $1000$ gives a copy of capacity $1000$) before setting the size; and \code{copy(x)} resizes the receiver to the size of $x$, so it never fails for a size reason.
+
+    \subsection{Fluent operations and aliasing}
+
+    Every mutating method of \code{RealVector} and \code{BooleanVector} returns the receiver, so a computation reads as one chain and allocates nothing:
+    \begin{lstlisting}
+r.copy(b).subtract(Ax).scale(scaling);     // r = scaling * (b - Ax), in place
+    \end{lstlisting}
+    The return value is always \code{this}, never a new vector, so a chain does not change which object a variable refers to. The operations are also \emph{alias safe}: unless a method says otherwise, passing the receiver as the argument is allowed, and implementations must read each operand before overwriting it (\code{v.add(v)} doubles every element, which was checked). The only operation that creates a vector is \code{copy()}.
+
+    \subsection{Operations of RealVector}
+
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.25}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            Call & Effect on $v$ (the receiver) \\
+            \midrule
+            \code{dot(x)} & returns $v\cdot x$ \\
+            \code{norm()} & returns $\sqrt{v\cdot v}$ \\
+            \code{axpy(a, x)} & $v \leftarrow v + a\,x$ \\
+            \code{scale(a)} & $v \leftarrow a\,v$ \\
+            \code{scale(x)} & $v_i \leftarrow v_i\,x_i$ \\
+            \code{divide(x)} & $v_i \leftarrow v_i / x_i$; a zero divisor gives the IEEE result of the backend \\
+            \code{add(a)}, \code{add(x)} & $v_i \leftarrow v_i + a$, and $v_i \leftarrow v_i + x_i$ \\
+            \code{subtract(x)} & $v_i \leftarrow v_i - x_i$ \\
+            \code{set(a, i)}, \code{setAdd(a, i)}, \code{get(i)} & one element: write, add to, read \\
+            \code{gather(source, idx)} & $v_i \leftarrow \text{source}_{\text{idx}_i}$ \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The operations of \code{RealVector}. $x$ is another \code{RealVector} of the same size.}
+        \label{tab:realvector}
+    \end{table}
+    Every operation on a whole vector loops over its \code{size()} elements. On the CPU the loop runs in parallel when an executor is attached (\code{setExecutor}) and the vector is large enough for \code{shouldUseParallel}; with no executor, which is the default, it is a plain serial loop. \code{copy}, \code{clear} and \code{internalCopy} always stay serial, as they are already memory-copy intrinsics. The two operands of an operation must be of the same implementation: \code{axpy}, \code{add} and the others throw \code{UnsupportedOperationException} for a vector of another class, whereas \code{dot} casts and throws \code{ClassCastException}. A vector of another size is not checked: \code{dot} of a vector with a shorter one throws \code{ArrayIndexOutOfBoundsException}, and a longer second operand is silently cut. The element accessors are for set-up and tests only: on the GPU each \code{get} or \code{set} is a transfer of one element.
+
+    \paragraph{Norms.} \code{norm()} is the Euclidean norm only. The enum \code{NormMode} (\code{L2}, \code{L_INFINITY}) is declared and used nowhere; its comment says the infinity norm would be an $O(1)$ lookup on the CPU thanks to a cache of the minimum and maximum, but the \code{CpuDoubleVector} has no such cache. The code carries a note that the solver backend must be refined for it. \todo{implement \code{L_INFINITY}, with or without the cache, or remove the enum}
+
+    \subsection{Skipped operations}
+
+    Solvers often work on the \emph{unknowns} only: the rows of a system that are fixed by a boundary condition are removed. Allocating smaller vectors for that reduced system would mean copying in and out at each iteration, so \code{RealVector} has a family of \code{skipped} operations that address a reduced index space \emph{through} an index vector, without materialising it: \code{skippedDot}, \code{skippedAxpy}, \code{skippedScale}, \code{skippedDivide}, \code{skippedAdd} and \code{skippedSubtract}.
+
+    Each takes the operand, an \code{IntegerVector unknowIdx} that maps a compact index $i\in[0,n)$, $n=\texttt{unknowIdx.size()}$, to a position of the full-length vector, and two flags, \code{thisSkip} and \code{otherSkip}, that say whether the receiver and the operand are read through that mapping ($\text{skip}=\text{true}$) or directly by position. The variant with no flags means $\text{thisSkip}=\text{true}$ and $\text{otherSkip}=\text{false}$.
+    \begin{table}[ht]
+        \centering
+        \small
+        \renewcommand{\arraystretch}{1.3}
+        \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}X@{}}
+            \toprule
+            \code{thisSkip} & \code{otherSkip} & \code{skippedAdd}, for $i=0,\dots,n-1$ \\
+            \midrule
+            true & false & $v_{u_i} \mathrel{+}= x_i$ \quad (scatter into the full vector) \\
+            false & true & $v_i \mathrel{+}= x_{u_i}$ \quad (gather from the full vector) \\
+            true & true & $v_{u_i} \mathrel{+}= x_{u_i}$ \quad (both in the full space) \\
+            false & false & meaningless, see below \\
+            \bottomrule
+        \end{tabularx}
+        \caption{The three index mappings, written for $u=\texttt{unknowIdx}$. The other operations follow the same pattern with their own operator; for \code{skippedDot} the result is the sum $\sum_i v_{u_i}\,x_i$ in the first case.}
+        \label{tab:skipped}
+    \end{table}
+    A check of the first case with $u=(3,1)$ and $x=(10,20,\dots)$ gives $v_3\mathrel{+}=x_0$ and $v_1\mathrel{+}=x_1$, and a \code{skippedDot} of $240$ for the sum $4\cdot10+2\cdot100$. The scatter forms assume that the targets in \code{unknowIdx} are distinct: with duplicates the GPU kernels race, and so does a parallel CPU loop, while the serial loop accumulates them in turn.
+
+    \paragraph{Both flags false.} A skipped operation with no skip at all is a plain operation, and the contract says ``at least one skip should be true''. \code{skippedDot} and \code{skippedAxpy} throw \code{IllegalArgumentException}. The four others do not check: they silently treat the call as $\text{thisSkip}=\text{true}$, $\text{otherSkip}=\text{false}$ (verified with \code{skippedAdd}), which gives a result that looks valid. \todo{make the four other operations throw as well}
+
+    \subsection{Gather}
+
+    \code{gather(source, indices)} copies $\text{this}_i \leftarrow \text{source}_{\text{indices}_i}$ for every $i$ below \code{indices.size()}, the receiver being at least that large; the elements beyond are left alone. It exists for \code{RealVector} and \code{BooleanVector}, and is how a set of arrays is permuted at once (compaction of the particles). The interface says it is safe to gather a vector into itself, because \code{indices} may reorder or duplicate. The two backends meet that differently:
+    \begin{itemize}
+        \item \textbf{GPU:} when source and destination are the same buffer the gather goes to a temporary buffer of $n$ elements and is copied back, so any index vector works, at the cost of an allocation.
+        \item \textbf{CPU:} it never allocates. A gather into the same array is done in place and only if the indices are monotone with respect to the position: $\text{indices}_i\ge i$ for all $i$ (run forward) or $\text{indices}_i\le i$ for all $i$ (run backward). Any other index vector throws \code{IllegalArgumentException}, with a message telling the caller to gather into a scratch vector of a \code{WorkingBuffer} and copy it back. The in-place case runs on a single thread, as its safety depends on the order.
+    \end{itemize}
+    The CPU therefore does not honour the ``safe for any permutation'' sentence of the interface: it is safe, or it refuses. \todo{reword the contract of \code{gather}: the receiver can be the source only for monotone indices on every backend, or make the CPU fall back on a temporary}
+
+    \subsection{WorkingBuffer}
+
+    Iterative solvers need temporary vectors of the size of the system, and allocating them at each solve would waste time and memory. A \code{WorkingBuffer<T>} is a fixed array of vectors created once and reused: \code{new WorkingBuffer<>(n, supplier)} fills it with $n$ vectors from the supplier (a constructor reference such as \code{() -> new CpuDoubleVector(0)} chooses the backend), \code{get(i)} returns the slot $i$ (never \code{null}), \code{vectorNumber()} counts them, \code{resize(n)} gives all of them the same size and \code{clear()} zeroes them. A second constructor takes an existing array. The buffer does not manage the lifetime of GPU vectors: closing them is the caller's job. \todo{say who owns the buffers of the solvers, and whether a solver may keep a slot between two calls}
+
+    \paragraph{Known defects of the vectors.}
+    \begin{itemize}
+        \item \code{CpuBooleanVector.fill(value, from, to)} ignores \code{value}: the call is \code{Arrays.fill(data, from, to, false)}, so \code{fill(true, \dots)} writes \code{false}. Checked: after \code{fill(true, 1, 3)} the four elements read \code{false}. The GPU implementation uses the value correctly. The interface suggests this method for marking a compacted range alive again, where it silently does nothing. \todo{replace \code{false} by \code{value}}
+        \item The CPU \code{resize} does not zero the elements it brings back, against the interface.
+        \item The CPU \code{gather} refuses non-monotone in-place permutations, against the interface.
+        \item \code{skippedAdd}, \code{skippedSubtract}, \code{skippedScale} and \code{skippedDivide} do not reject two false flags.
+        \item \code{NormMode.L_INFINITY} and its cache are described but absent.
+    \end{itemize}
+
+    \paragraph{Tests.} \todo{no test of the vectors is part of the archive; every check quoted in this section can become one}
 
     \section{Backend}
 

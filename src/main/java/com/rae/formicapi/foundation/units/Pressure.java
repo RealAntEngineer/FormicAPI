@@ -6,13 +6,13 @@ public enum Pressure implements IUnit {
     ATMOSPHERES(1f / 101300),
     PSI(1f / 6895);
 
-    private final float a;
+    private final double a;
 
-    Pressure(float a) {
+    Pressure(double a) {
         this.a = a;
     }
 
-    public float convert(float pascal) {
+    public double convert(double pascal) {
         return pascal * a;
     }
 
