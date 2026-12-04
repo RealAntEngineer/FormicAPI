@@ -390,7 +390,14 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
         if (size <= 0)
             return;
 
-        submitAndAwait(new AccumulateJob(size, output, task));
+        submitAndAwait(new AccumulateDoubleJob(size, output, task));
+    }
+
+    public void parallelForAccumulate(int size, float[] output, AccumulateTask task) {
+        if (size <= 0)
+            return;
+
+        submitAndAwait(new AccumulateFloatJob(size, output, task));
     }
 
     private void waitForWorkers() {
@@ -623,7 +630,7 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
          * Called either by {@link #dispatcherLoop} for jobs pulled off
          * {@link #jobQueue}, or directly (bypassing the queue) by another
          * job's {@link #combine()} for a nested round - see
-         * {@link AccumulateJob#combine()}. Both cases only ever happen on
+         * {@link AccumulateFloatJob#combine()}. Both cases only ever happen on
          * {@code dispatcherThread}.
          */
         final void execute() {
@@ -641,7 +648,7 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
 
         /**
          * Optional per-job setup that must happen on {@link #dispatcherThread}
-         * before workers start (e.g. {@link AccumulateJob} sizing its scratch
+         * before workers start (e.g. {@link AccumulateFloatJob} sizing its scratch
          * buffers) - anything here needs to be done exactly once, not once
          * per worker, and before {@link #waitForWorkers()} lets workers see
          * this job as {@link #currentJob}.
@@ -761,11 +768,11 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
         }
     }
 
-    private final class AccumulateJob extends Job<Void> {
+    private final class AccumulateDoubleJob extends Job<Void> {
         private final AccumulateTask task;
         private final double[]       output;
 
-        AccumulateJob(int size, double[] output, AccumulateTask task) {
+        AccumulateDoubleJob(int size, double[] output, AccumulateTask task) {
             super(size);
             this.output = output;
             this.task = task;
@@ -791,6 +798,52 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
                     for (int i = start; i < end; i++) {
                         output[i] += local[i];
                         local[i] = 0.0;
+                    }
+                }
+            }).execute();
+
+            return null;
+        }
+
+        @Override
+        void beforeDispatch() {
+            // Must happen before workers see this job (they index straight
+            // into accumBuffersD[id]) and must happen exactly once per call,
+            // not once per worker - hence here, not in runRange.
+            ensureAccumBuffers(output.length);
+        }
+    }
+
+    private final class AccumulateFloatJob extends Job<Void> {
+        private final AccumulateTask task;
+        private final float[]       output;
+
+        AccumulateFloatJob(int size, float[] output, AccumulateTask task) {
+            super(size);
+            this.output = output;
+            this.task = task;
+        }
+
+        @Override
+        void runRange(int id, int start, int end) {
+            if (start < end)
+                task.run(start, end, accumBuffersD[id]);
+        }
+
+        @Override
+        @Nullable Void combine() {
+            // Second barrier round to fold every thread's private buffer
+            // into output. Driven directly via execute(), not through
+            // submitAndAwait/jobQueue: we're already running on
+            // dispatcherThread inside this job's own execute() call, and
+            // going through the queue would enqueue onto the same queue
+            // this job is currently being drained from - dispatcherThread
+            // would then be waiting on a latch only itself could count down.
+            new ForJob(output.length, (start, end) -> {
+                for (double[] local : accumBuffersD) {
+                    for (int i = start; i < end; i++) {
+                        output[i] += (float) local[i];
+                        local[i] = 0.0d;
                     }
                 }
             }).execute();

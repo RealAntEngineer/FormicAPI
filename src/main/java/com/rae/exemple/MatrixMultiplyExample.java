@@ -1,9 +1,9 @@
 package com.rae.exemple;
 
-import com.rae.formicapi.foundation.math.operators.backend.cpu.CpuDoubleVector;
-import com.rae.formicapi.foundation.math.operators.backend.cpu.CpuExecutor;
-import com.rae.formicapi.foundation.math.operators.backend.cpu.CpuPaddedCSRMatrixD;
+import com.rae.formicapi.foundation.math.operators.backend.cpu.*;
+import com.rae.formicapi.foundation.math.operators.linear.MutableMatrix;
 import com.rae.formicapi.foundation.math.operators.linear.PaddedCSRMatrixD;
+import com.rae.formicapi.foundation.math.operators.linear.PaddedCSRMatrixF;
 // TODO: add imports for CpuPaddedCSRMatrix, PaddedCSRMatrix, CpuDoubleVector (packages not visible from here)
 
 import java.io.IOException;
@@ -37,11 +37,11 @@ public final class MatrixMultiplyExample {
 
     public static void main(String[] args) throws IOException {
         String mode       = args.length > 0 ? args[0] : "both";
-        int    threads    = args.length > 1 ? Integer.parseInt(args[1]) : 16;
-        int    n          = args.length > 2 ? Integer.parseInt(args[2]) : 256;
+        int    threads    = args.length > 1 ? Integer.parseInt(args[1]) : 8;
+        int    n          = args.length > 2 ? Integer.parseInt(args[2]) : 128;
         int    iterations = args.length > 3 ? Integer.parseInt(args[3]) : 100;
         int    rounds     = args.length > 4 ? Integer.parseInt(args[4]) : 5;
-        int    warmup     = args.length > 5 ? Integer.parseInt(args[5]) : 200;
+        int    warmup     = args.length > 5 ? Integer.parseInt(args[5]) : 20;
 
         boolean runSerial   = mode.equals("serial") || mode.equals("both");
         boolean runParallel = mode.equals("parallel") || mode.equals("both");
@@ -54,31 +54,53 @@ public final class MatrixMultiplyExample {
 
         // ---- setup (not part of the measured/profiled section) ----
         CpuPaddedCSRMatrixD matrix       = new CpuPaddedCSRMatrixD(rows, rows, ENTRIES_PER_ROW);
-        PaddedCSRMatrixD    matrixSerial = new PaddedCSRMatrixD(rows, rows, ENTRIES_PER_ROW);
+        CpuPaddedCSRMatrixF matrixF       = new CpuPaddedCSRMatrixF(rows, rows, ENTRIES_PER_ROW);
+
+        PaddedCSRMatrixD matrixSerial  = new PaddedCSRMatrixD(rows, rows, ENTRIES_PER_ROW);
+        PaddedCSRMatrixF matrixSerialF = new PaddedCSRMatrixF(rows, rows, ENTRIES_PER_ROW);
 
         Random   random  = new Random(42);
         double[] values  = new double[ENTRIES_PER_ROW];
         int[]    indices = new int[ENTRIES_PER_ROW];
 
         generateMatrix(n, n, n, indices, values, random, matrix, matrixSerial);
+        generateMatrix(n, n, n, indices, values, random, matrixF, matrixSerialF);
 
         CpuDoubleVector x = new CpuDoubleVector(rows);
         for (int i = 0; i < rows; i++)
             x.array()[i] = random.nextDouble();
 
+        CpuFloatVector xF = new CpuFloatVector(rows);
+        for (int i = 0; i < rows; i++)
+            x.array()[i] = random.nextDouble();
+
         CpuDoubleVector serial   = new CpuDoubleVector(rows);
-        CpuDoubleVector parallel = new CpuDoubleVector(rows);
+        CpuFloatVector serialF   = new CpuFloatVector(rows);
+        CpuDoubleVector parallel  = new CpuDoubleVector(rows);
+        CpuFloatVector  parallelF = new CpuFloatVector(rows);
+
 
         // ---- serial ----
         if (runSerial) {
-            run("serial", rows, iterations, rounds, warmup, () -> matrixSerial.apply(x, serial));
+            run("serialD", rows, iterations, rounds, warmup, () -> matrixSerial.apply(x, serial));
         }
+
+        if (runSerial) {
+            run("serialF", rows, iterations, rounds, warmup, () -> matrixSerialF.apply(xF, serialF));
+        }
+
 
         // ---- parallel ----
         if (runParallel) {
             try (CpuExecutor executor = new CpuExecutor(threads)) {
                 matrix.setExecutor(executor);
-                run("parallel", rows, iterations, rounds, warmup, () -> matrix.apply(x, parallel));
+                run("parallelD", rows, iterations, rounds, warmup, () -> matrix.apply(x, parallel));
+            }
+        }
+        if (runParallel) {
+            try (CpuExecutor executor = new CpuExecutor(threads)) {
+                matrixF.setExecutor(executor);
+                run("parallelF", rows, iterations, rounds, warmup, () -> matrixF.apply(xF, parallelF));
             }
         }
     }
@@ -114,7 +136,7 @@ public final class MatrixMultiplyExample {
         System.out.printf("[%s] best: %.2f us/apply%n", label, best);
     }
 
-    private static void generateMatrix(int nz, int ny, int nx, int[] indices, double[] values, Random random, CpuPaddedCSRMatrixD matrix, PaddedCSRMatrixD matrixSerial) {
+    private static void generateMatrix(int nz, int ny, int nx, int[] indices, double[] values, Random random, MutableMatrix matrixParallel, MutableMatrix matrixSerial) {
         for (int z = 0; z < nz; z++) {
             for (int y = 0; y < ny; y++) {
                 for (int x = 0; x < nx; x++) {
@@ -188,7 +210,7 @@ public final class MatrixMultiplyExample {
                     }
 
 
-                    matrix.setRow(row, values, indices, MatrixMultiplyExample.ENTRIES_PER_ROW);
+                    matrixParallel.setRow(row, values, indices, MatrixMultiplyExample.ENTRIES_PER_ROW);
                     matrixSerial.setRow(row, values, indices, MatrixMultiplyExample.ENTRIES_PER_ROW);
                 }
             }
