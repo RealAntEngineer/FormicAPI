@@ -56,14 +56,14 @@ public final class MatrixMultiplyExample {
         CpuPaddedCSRMatrixD matrix       = new CpuPaddedCSRMatrixD(rows, rows, ENTRIES_PER_ROW);
         CpuPaddedCSRMatrixF matrixF       = new CpuPaddedCSRMatrixF(rows, rows, ENTRIES_PER_ROW);
 
-        PaddedCSRMatrixD matrixSerial  = new PaddedCSRMatrixD(rows, rows, ENTRIES_PER_ROW);
+        PaddedCSRMatrixD matrixSerialD  = new PaddedCSRMatrixD(rows, rows, ENTRIES_PER_ROW);
         PaddedCSRMatrixF matrixSerialF = new PaddedCSRMatrixF(rows, rows, ENTRIES_PER_ROW);
 
         Random   random  = new Random(42);
         double[] values  = new double[ENTRIES_PER_ROW];
         int[]    indices = new int[ENTRIES_PER_ROW];
 
-        generateMatrix(n, n, n, indices, values, random, matrix, matrixSerial);
+        generateMatrix(n, n, n, indices, values, random, matrix, matrixSerialD);
         generateMatrix(n, n, n, indices, values, random, matrixF, matrixSerialF);
 
         CpuDoubleVector x = new CpuDoubleVector(rows);
@@ -72,17 +72,17 @@ public final class MatrixMultiplyExample {
 
         CpuFloatVector xF = new CpuFloatVector(rows);
         for (int i = 0; i < rows; i++)
-            x.array()[i] = random.nextDouble();
+            xF.array()[i] = random.nextFloat();
 
-        CpuDoubleVector serial   = new CpuDoubleVector(rows);
+        CpuDoubleVector serialD   = new CpuDoubleVector(rows);
         CpuFloatVector serialF   = new CpuFloatVector(rows);
-        CpuDoubleVector parallel  = new CpuDoubleVector(rows);
+        CpuDoubleVector parallelD  = new CpuDoubleVector(rows);
         CpuFloatVector  parallelF = new CpuFloatVector(rows);
 
 
         // ---- serial ----
         if (runSerial) {
-            run("serialD", rows, iterations, rounds, warmup, () -> matrixSerial.apply(x, serial));
+            run("serialD", rows, iterations, rounds, warmup, () -> matrixSerialD.apply(x, serialD));
         }
 
         if (runSerial) {
@@ -94,7 +94,7 @@ public final class MatrixMultiplyExample {
         if (runParallel) {
             try (CpuExecutor executor = new CpuExecutor(threads)) {
                 matrix.setExecutor(executor);
-                run("parallelD", rows, iterations, rounds, warmup, () -> matrix.apply(x, parallel));
+                run("parallelD", rows, iterations, rounds, warmup, () -> matrix.apply(x, parallelD));
             }
         }
         if (runParallel) {
