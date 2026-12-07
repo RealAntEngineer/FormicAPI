@@ -38,8 +38,8 @@ public class Polynomial2DNbtLoader extends SimplePreparableReloadListener<Map<Re
             Codec.DOUBLE.fieldOf("yScale").forGetter(Polynomial2D::getyScale)
     ).apply(instance, Polynomial2D::new));
 
-    private final ResourceLocation FILE_NAME;
-    private @Nullable Polynomial2D FUNCTION;
+    private final     ResourceLocation FILE_NAME;
+    private @Nullable Polynomial2D     FUNCTION;
 
     public Polynomial2DNbtLoader(String modId, String fileName) {
         FILE_NAME = ResourceLocation.fromNamespaceAndPath(modId, fileName);

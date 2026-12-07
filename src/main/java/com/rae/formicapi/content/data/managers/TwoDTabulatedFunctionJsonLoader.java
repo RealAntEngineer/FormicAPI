@@ -26,11 +26,11 @@ import java.util.Map;
 import java.util.TreeMap;
 
 public class TwoDTabulatedFunctionJsonLoader extends SimpleJsonResourceReloadListener {
-    public static final Codec<TreeMap<Float, Float>> INNER_MAP_CODEC = Codec.unboundedMap(
+    public static final  Codec<TreeMap<Float, Float>> INNER_MAP_CODEC = Codec.unboundedMap(
             Codec.STRING.xmap(Float::parseFloat, Object::toString), Codec.FLOAT
     ).xmap(TreeMap::new, TreeMap::new);
     // Codec for the entire TwoDTabulatedFunction table
-    public static final Codec<TwoDTabulatedFunction> CODEC           = RecordCodecBuilder.create(instance -> instance.group(
+    public static final  Codec<TwoDTabulatedFunction> CODEC           = RecordCodecBuilder.create(instance -> instance.group(
             Codec.unboundedMap(Codec.STRING.xmap(Float::parseFloat, Object::toString), INNER_MAP_CODEC).xmap(TreeMap::new, TreeMap::new).fieldOf("table")
                     .forGetter(TwoDTabulatedFunction::getTableCopy),
             Codec.FLOAT.fieldOf("x_step").forGetter(TwoDTabulatedFunction::getxStep),
@@ -39,11 +39,11 @@ public class TwoDTabulatedFunctionJsonLoader extends SimpleJsonResourceReloadLis
             StepMode.CODEC.fieldOf("y_mode").forGetter(TwoDTabulatedFunction::getyMode),
             Codec.BOOL.fieldOf("clamp").forGetter(TwoDTabulatedFunction::isClamp)
     ).apply(instance, TwoDTabulatedFunction::new));
-    public static final Logger                LOGGER = LogUtils.getLogger();
-    private static final Gson   GSON   = new Gson();
-    private static final String FOLDER = "tabulated_functions";
-    private final     ResourceLocation      FILE_NAME;
-    private @Nullable TwoDTabulatedFunction FUNCTION = null;
+    public static final  Logger                       LOGGER          = LogUtils.getLogger();
+    private static final Gson                         GSON            = new Gson();
+    private static final String                       FOLDER          = "tabulated_functions";
+    private final        ResourceLocation             FILE_NAME;
+    private @Nullable    TwoDTabulatedFunction        FUNCTION        = null;
 
     public TwoDTabulatedFunctionJsonLoader(String modId, String fileName) {
         super(GSON, FOLDER);

@@ -31,7 +31,7 @@ public class Polynomial2D {
     private final double   xCenter;
     private final double   xScale;
     private final double   yCenter;
-    private final double yScale;
+    private final double   yScale;
 
     /**
      * @param order        JSON "order"

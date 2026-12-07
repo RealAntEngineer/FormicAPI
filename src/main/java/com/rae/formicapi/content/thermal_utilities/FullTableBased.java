@@ -79,20 +79,20 @@ public class FullTableBased {
         return new SpecificRealGasState(finalPressure, h, TFinal, sFinal, xFinal);
     }
 
-    public static float getS(float P, float H) {
-        if (!WATER_HP_S.loaded()) {
-            FormicAPI.LOGGER.warn("Enthalpy | Pressure -> Entropy : table not loaded, returning a default value");
-            return 350;
-        }
-        return WATER_HP_S.getValue(H, P);
-    }
-
     public static float getH(float P, float S) {
         if (!WATER_SP_H.loaded()) {
             FormicAPI.LOGGER.warn("Entropy | Pressure -> Enthalpy : table not loaded, returning a default value");
             return 121_100;
         }
         return WATER_SP_H.getValue(S, P);
+    }
+
+    public static float getS(float P, float H) {
+        if (!WATER_HP_S.loaded()) {
+            FormicAPI.LOGGER.warn("Enthalpy | Pressure -> Entropy : table not loaded, returning a default value");
+            return 350;
+        }
+        return WATER_HP_S.getValue(H, P);
     }
 
     public static float getT(float P, float H) {

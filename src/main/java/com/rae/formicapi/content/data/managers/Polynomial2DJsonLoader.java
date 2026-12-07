@@ -21,7 +21,10 @@ import java.util.Arrays;
 import java.util.Map;
 
 public class Polynomial2DJsonLoader extends SimpleJsonResourceReloadListener {
-    public static final Logger                             LOGGER = LogUtils.getLogger();
+    public static final Logger LOGGER = LogUtils.getLogger();
+    private static final Gson             GSON     = new Gson();
+    private static final String           FOLDER   = "polynomial_2d";
+    private final        ResourceLocation FILE_NAME;
     Codec<Polynomial2D> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.INT.fieldOf("order").forGetter(Polynomial2D::getOrder),
             Codec.list(Codec.DOUBLE).xmap(
@@ -33,11 +36,7 @@ public class Polynomial2DJsonLoader extends SimpleJsonResourceReloadListener {
             Codec.DOUBLE.fieldOf("yCenter").forGetter(Polynomial2D::getyCenter),
             Codec.DOUBLE.fieldOf("yScale").forGetter(Polynomial2D::getyScale)
     ).apply(instance, Polynomial2D::new));
-
-    private static final Gson                        GSON     = new Gson();
-    private static final String                      FOLDER   = "polynomial_2d";
-    private final        ResourceLocation            FILE_NAME;
-    private @Nullable    Polynomial2D FUNCTION = null;
+    private @Nullable    Polynomial2D     FUNCTION = null;
 
     public Polynomial2DJsonLoader(String modId, String fileName) {
         super(GSON, FOLDER);

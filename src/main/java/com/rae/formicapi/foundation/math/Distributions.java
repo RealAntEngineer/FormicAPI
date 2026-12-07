@@ -7,6 +7,8 @@ public class Distributions {
     // ─── Poisson ────────────────────────────────────────────────────────────────
 
     private static final int POISSON_STEP = 500;
+    private static double  spareGaussian;
+    private static boolean hasSpare = false;
 
     public static int nextPoisson(Random rd, double lambda) {
         if (lambda < 30) return poissonInverse(rd, lambda);
@@ -23,6 +25,7 @@ public class Distributions {
         }
         return x;
     }
+
 
     private static int poissonKnuth(Random rd, double lambda) {
         double limit = Math.exp(-lambda), product = 1.0;
@@ -72,6 +75,9 @@ public class Distributions {
         return successes;
     }
 
+    // ─── Normal (Gaussian) ──────────────────────────────────────────────────────
+    // Box-Muller: exact, generates 2 independent samples per call
+
     // Inverse transform — best when np is small
     private static int binomialInverse(Random rd, int n, double p) {
         double q    = 1 - p;
@@ -93,12 +99,6 @@ public class Distributions {
         double std  = Math.sqrt(n * p * (1 - p));
         return (int) Math.round(mean + std * nextGaussian(rd));
     }
-
-    // ─── Normal (Gaussian) ──────────────────────────────────────────────────────
-    // Box-Muller: exact, generates 2 independent samples per call
-
-    private static double spareGaussian;
-    private static boolean hasSpare = false;
 
     public static double nextGaussian(Random rd) {
         if (hasSpare) {

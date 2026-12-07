@@ -110,46 +110,9 @@ public interface IMBController {
         }
     }
 
-
     /**
-     * @param lvl        : the Level where the check will be run
-     * @param state      : the BlockState that hold the Controller block
-     * @param mainPos    : the BlockPos of the controller
-     * @param mainPlaced : if the main block is already placed and should be skipped.
-     * @return true if there is enough space, false otherwise.
+     * The {@link MBStructureBlock} variant used to fill out the rest of this multiblock.
      */
-    default boolean hasSpace(Level lvl, BlockState state, BlockPos mainPos, boolean mainPlaced) {
-        if (state.getBlock() instanceof IMBController && state.hasProperty(DirectionalBlock.FACING)) {
-            Direction facing  = state.getValue(DirectionalBlock.FACING);
-            Vec3i     offset  = this.getOffset(state, facing, false);
-            boolean   flag    = true;
-            Vec3i     size    = this.getSize(state, facing);
-
-            for (int x = -offset.getX(); x < size.getX() - offset.getX(); x++) {
-                for (int y = -offset.getY(); y < size.getY() - offset.getY(); y++) {
-                    for (int z = -offset.getZ(); z < size.getZ() - offset.getZ(); z++) {
-                        if (!lvl.getBlockState(mainPos.offset(x, y, z)).isAir()
-                                && !(x == 0 && y == 0 && z == 0 || !mainPlaced)) {
-                            flag = false;
-                            break;
-                        }
-                    }
-                    if (!flag) {
-                        break;
-                    }
-                }
-                if (!flag) {
-                    break;
-                }
-            }
-            return flag;
-        }
-        else {
-            return false;
-        }
-    }
-
-    /** The {@link MBStructureBlock} variant used to fill out the rest of this multiblock. */
     MBStructureBlock getStructure();
 
     /**
@@ -181,7 +144,9 @@ public interface IMBController {
         };
     }
 
-    /** Whether {@code pos} falls within the axis-aligned box defined by {@code minCorner} and {@code size}. */
+    /**
+     * Whether {@code pos} falls within the axis-aligned box defined by {@code minCorner} and {@code size}.
+     */
     default boolean isInsideBounds(BlockPos pos, BlockPos minCorner, Vec3i size) {
         int dx = minCorner.getX() - pos.getX();
         int dy = minCorner.getY() - pos.getY();
@@ -205,7 +170,46 @@ public interface IMBController {
      */
     Vec3i getDefaultSize(BlockState state);
 
-    /** A position still to be visited by {@link #repairStructure}, and the direction it was reached from. */
+    /**
+     * @param lvl        : the Level where the check will be run
+     * @param state      : the BlockState that hold the Controller block
+     * @param mainPos    : the BlockPos of the controller
+     * @param mainPlaced : if the main block is already placed and should be skipped.
+     * @return true if there is enough space, false otherwise.
+     */
+    default boolean hasSpace(Level lvl, BlockState state, BlockPos mainPos, boolean mainPlaced) {
+        if (state.getBlock() instanceof IMBController && state.hasProperty(DirectionalBlock.FACING)) {
+            Direction facing = state.getValue(DirectionalBlock.FACING);
+            Vec3i     offset = this.getOffset(state, facing, false);
+            boolean   flag   = true;
+            Vec3i     size   = this.getSize(state, facing);
+
+            for (int x = -offset.getX(); x < size.getX() - offset.getX(); x++) {
+                for (int y = -offset.getY(); y < size.getY() - offset.getY(); y++) {
+                    for (int z = -offset.getZ(); z < size.getZ() - offset.getZ(); z++) {
+                        if (!lvl.getBlockState(mainPos.offset(x, y, z)).isAir()
+                                && !(x == 0 && y == 0 && z == 0 || !mainPlaced)) {
+                            flag = false;
+                            break;
+                        }
+                    }
+                    if (!flag) {
+                        break;
+                    }
+                }
+                if (!flag) {
+                    break;
+                }
+            }
+            return flag;
+        } else {
+            return false;
+        }
+    }
+
+    /**
+     * A position still to be visited by {@link #repairStructure}, and the direction it was reached from.
+     */
     record Node(Direction fromDir, BlockPos pos) {
     }
 }

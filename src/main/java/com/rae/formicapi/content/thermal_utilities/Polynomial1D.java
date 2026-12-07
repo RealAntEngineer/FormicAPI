@@ -2,21 +2,21 @@ package com.rae.formicapi.content.thermal_utilities;
 
 /**
  * 1D polynomial
- *   u  = clamp(u, xMin, xMax)                   (same role as a clamped table lookup)
- *   un = (u - xCenter) / xScale
- *   f  = sum_k c[k] * un^k                      (Horner)
- *   f  = exp(f)  if logOutput
- *
+ * u  = clamp(u, xMin, xMax)                   (same role as a clamped table lookup)
+ * un = (u - xCenter) / xScale
+ * f  = sum_k c[k] * un^k                      (Horner)
+ * f  = exp(f)  if logOutput
+ * <p>
  * All maths is done in double: with order ~12 the coefficients can be large and
  * alternate in sign, which float32 would not survive. Only the public API is float.
  */
 public class Polynomial1D {
 
     private final double[] coefficients; // coefficients[k] multiplies un^k
-    private final double xCenter;
-    private final double xScale;
-    private final double xMin;
-    private final double xMax;
+    private final double   xCenter;
+    private final double   xScale;
+    private final double   xMin;
+    private final double   xMax;
 
     /**
      * @param coefficients JSON "coefficients" (index = power)
@@ -40,7 +40,10 @@ public class Polynomial1D {
     }
 
     //TODO generalise by moving that outside of evaluate
-    /** Evaluate at ln(P), P in Pa. */
+
+    /**
+     * Evaluate at ln(P), P in Pa.
+     */
     public double evaluate(double u) {
         u = Math.clamp(u, xMin, xMax);
         double un = (u - xCenter) / xScale;

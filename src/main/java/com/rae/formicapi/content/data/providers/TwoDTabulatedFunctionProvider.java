@@ -17,18 +17,18 @@ import static com.rae.formicapi.content.data.managers.TwoDTabulatedFunctionJsonL
 
 public class TwoDTabulatedFunctionProvider implements DataProvider {
 
-    private final PackOutput output;
-    private final ResourceLocation location;
+    private final PackOutput                      output;
+    private final ResourceLocation                location;
     private final BiFunction<Float, Float, Float> f;
-    private final float xStart;
-    private final float yStart;
-    private final float xEnd;
-    private final float yEnd;
-    private final int xNbr;
-    private final int yNbr;
-    private final StepMode xMode;
-    private final StepMode yMode;
-    private final boolean clamp;
+    private final float                           xStart;
+    private final float                           yStart;
+    private final float                           xEnd;
+    private final float                           yEnd;
+    private final int                             xNbr;
+    private final int                             yNbr;
+    private final StepMode                        xMode;
+    private final StepMode                        yMode;
+    private final boolean                         clamp;
 
     public TwoDTabulatedFunctionProvider(PackOutput output, ResourceLocation location, BiFunction<Float, Float, Float> f,
                                          float xStart, float yStart,
@@ -55,7 +55,7 @@ public class TwoDTabulatedFunctionProvider implements DataProvider {
     public CompletableFuture<?> run(CachedOutput cache) {
         // Example path: data/yourmod/tabulated_functions/my_function.json
         TwoDTabulatedFunction function = TwoDTabulatedFunction.populate(
-              f, // your function here
+                f, // your function here
                 xStart, yStart, xEnd, yEnd, xNbr, yNbr,
                 xMode, yMode,
                 clamp

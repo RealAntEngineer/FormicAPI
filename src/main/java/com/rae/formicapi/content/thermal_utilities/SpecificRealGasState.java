@@ -15,8 +15,8 @@ import java.util.Objects;
 @NonnullDefault
 public class SpecificRealGasState {
 
-    public static final SpecificRealGasState DEFAULT_STATE = new SpecificRealGasState(101_300f, 112_665f, null, null, null);
-    public static final StreamCodec<ByteBuf, SpecificRealGasState> STREAM_CODEC = new StreamCodec<>() {
+    public static final SpecificRealGasState                       DEFAULT_STATE = new SpecificRealGasState(101_300f, 112_665f, null, null, null);
+    public static final StreamCodec<ByteBuf, SpecificRealGasState> STREAM_CODEC  = new StreamCodec<>() {
         public SpecificRealGasState decode(ByteBuf buffer) {
             return new SpecificRealGasState(Objects.requireNonNull(FriendlyByteBuf.readNbt(buffer)));
         }
@@ -25,7 +25,7 @@ public class SpecificRealGasState {
             FriendlyByteBuf.writeNbt(buffer, state.serialize());
         }
     };
-    public static final Codec<SpecificRealGasState> CODEC        = RecordCodecBuilder.create(i ->
+    public static final Codec<SpecificRealGasState>                CODEC         = RecordCodecBuilder.create(i ->
             i.group(
                             Codec.FLOAT.fieldOf("pressure").forGetter(p -> p.pressure),
                             Codec.FLOAT.fieldOf("specific_enthalpy").forGetter(p -> p.specificEnthalpy),
@@ -34,11 +34,11 @@ public class SpecificRealGasState {
                             Codec.FLOAT.optionalFieldOf("vapor_quality", null).forGetter(p -> p.vaporQuality)
                     )
                     .apply(i, SpecificRealGasState::new));
-    final               Float                       pressure;
-    final               Float                       specificEnthalpy;
-    @Nullable Float temperature;
-    @Nullable Float specificEntropy;
-    @Nullable Float vaporQuality;
+    final               Float                                      pressure;
+    final               Float                                      specificEnthalpy;
+    @Nullable           Float                                      temperature;
+    @Nullable           Float                                      specificEntropy;
+    @Nullable           Float                                      vaporQuality;
 
     public SpecificRealGasState(CompoundTag tag) {
         this(tag.getFloat("pressure"), tag.getFloat("specific_enthalpy"), tag.contains("temperature") ? tag.getFloat("temperature") : null,
@@ -56,17 +56,6 @@ public class SpecificRealGasState {
             FormicAPI.LOGGER.warn("vapor quality > 1 given, check your code");
         }
         this.vaporQuality = vaporQuality == null ? null : Math.clamp(vaporQuality, 0, 1);
-    }
-
-    @Override
-    public String toString() {
-        return "SpecificRealGasState{" +
-                "temperature=" + temperature +
-                ", pressure=" + pressure +
-                ", specific_enthalpy=" + specificEnthalpy +
-                ", specific_entropy=" + specificEntropy +
-                ", vaporQuality=" + vaporQuality +
-                '}';
     }
 
     public CompoundTag serialize() {
@@ -109,13 +98,24 @@ public class SpecificRealGasState {
     }
 
     @Override
+    public int hashCode() {
+        return Objects.hash(pressure, specificEnthalpy, temperature, specificEntropy, vaporQuality);
+    }
+
+    @Override
     public boolean equals(Object o) {
         if (!(o instanceof SpecificRealGasState that)) return false;
         return Objects.equals(pressure, that.pressure) && Objects.equals(specificEnthalpy, that.specificEnthalpy);
     }
 
     @Override
-    public int hashCode() {
-        return Objects.hash(pressure, specificEnthalpy, temperature, specificEntropy, vaporQuality);
+    public String toString() {
+        return "SpecificRealGasState{" +
+                "temperature=" + temperature +
+                ", pressure=" + pressure +
+                ", specific_enthalpy=" + specificEnthalpy +
+                ", specific_entropy=" + specificEntropy +
+                ", vaporQuality=" + vaporQuality +
+                '}';
     }
 }

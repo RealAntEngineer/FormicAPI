@@ -131,7 +131,7 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
 
     @Override
     public void apply(RealVector x, RealVector result) {
-        if (executor == null) throw new RuntimeException("Executor wasn't setup");
+        //if (executor == null) throw new RuntimeException("Executor wasn't setup");//TODO no
         if (x instanceof CpuSimdFloatVector xCpu && result instanceof CpuSimdFloatVector resCpu) {
             final float[] xArr      = xCpu.array();
             final float[] resultArr = resCpu.array();
@@ -139,7 +139,7 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
             final int[]   cIdx      = colIndex;
             final int     str       = stride;
 
-            if (rows < executor.getParallelThreshold()) {
+            if (executor == null || rows < executor.getParallelThreshold()) {
                 csrApply(vals, cIdx, str, xArr, resultArr, 0, rows);
                 return;
             }
@@ -147,7 +147,7 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
             executor.parallelFor(rows, (start, end) ->
                     csrApply(vals, cIdx, str, xArr, resultArr, start, end));
         } else {
-            throw new IllegalArgumentException("For a cpu backend matrix, you need cpu simd backend vectors");
+            throw new IllegalArgumentException("For a cpu simd backend matrix, you need cpu simd backend vectors");
         }
     }
 
@@ -165,14 +165,13 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
      */
     @Override
     public void transposeApply(RealVector x, RealVector result) {
-        if (executor == null) throw new RuntimeException("Executor wasn't setup");
         if (x instanceof CpuSimdFloatVector xCpu && result instanceof CpuSimdFloatVector resCpu) {
             float[] xArr      = xCpu.array();
             float[] resultArr = resCpu.array();
 
             Arrays.fill(resultArr, 0.0f);
 
-            if (rows < executor.getParallelThreshold()) {
+            if (executor == null || rows < executor.getParallelThreshold()) {
                 transposeApplyRange(0, rows, xArr, resultArr);
                 return;
             }

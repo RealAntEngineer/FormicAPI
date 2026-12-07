@@ -1,8 +1,8 @@
 package com.rae.formicapi.content.event;
 
-import com.rae.formicapi.init.CommandsInit;
 import com.rae.formicapi.content.data.managers.FloatMapDataJsonLoader;
 import com.rae.formicapi.content.thermal_utilities.FullTableBased;
+import com.rae.formicapi.init.CommandsInit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -29,7 +29,7 @@ public class Event {
     }
 
     @SubscribeEvent
-    public static void onPlayerJoin(PlayerEvent.PlayerLoggedInEvent event){
+    public static void onPlayerJoin(PlayerEvent.PlayerLoggedInEvent event) {
         FullTableBased.onPlayerJoin(event);
     }
 

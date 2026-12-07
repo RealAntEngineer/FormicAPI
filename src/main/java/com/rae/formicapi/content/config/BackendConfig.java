@@ -4,15 +4,15 @@ import net.createmod.catnip.config.ConfigBase;
 import org.lwjgl.system.NonnullDefault;
 
 @NonnullDefault
-public class BackendConfig extends ConfigBase  {
+public class BackendConfig extends ConfigBase {
 
-    public final ConfigGroup            gpuConfig   = group(1, "gpuConfig");
+    public final ConfigGroup             gpuConfig   = group(1, "gpuConfig");
     public final ConfigEnum<BackendType> backendType = e(BackendType.OPENCL, "backendType");
 
-    public final ConfigGroup            cpuConfig   = group(1, "cpuConfig");
-    public final ConfigInt              threadNbr   = i(1, 1, "threadNbr", Comments.threadNbr);
+    public final ConfigGroup cpuConfig = group(1, "cpuConfig");
+    public final ConfigInt   threadNbr = i(1, 1, "threadNbr", Comments.threadNbr);
 
-    public final ConfigEnum<DeviceType> deviceType = e(DeviceType.CPU,  "deviceType", Comments.deviceType);
+    public final ConfigEnum<DeviceType> deviceType = e(DeviceType.CPU, "deviceType", Comments.deviceType);
 
 
     @Override
@@ -26,17 +26,18 @@ public class BackendConfig extends ConfigBase  {
         super.onReload();
         //PhysicThread.onConfigReload();
     }
+
+    @Override
+    public String getName() {
+        return "backend";
+    }
+
     public enum BackendType {
         OPENCL, VULKAN
     }
 
     public enum DeviceType {
         CPU, GPU
-    }
-
-    @Override
-    public String getName() {
-        return "backend";
     }
 
     private static class Comments {

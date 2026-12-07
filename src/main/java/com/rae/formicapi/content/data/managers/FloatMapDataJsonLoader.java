@@ -25,9 +25,9 @@ import static com.rae.formicapi.content.event.Event.getSideAwareRegistry;
 public class FloatMapDataJsonLoader<T> extends SimpleJsonResourceReloadListener {
     public static final  Logger                           LOGGER        = LogUtils.getLogger();
     private static final Gson                             GSON          = new Gson();
-    private static final String                         FOLDER = "float_map";
-    private static final Set<FloatMapDataJsonLoader<?>> VALUES = new HashSet<>();
-    private final        ResourceKey<Registry<T>>       registryKey;
+    private static final String                           FOLDER        = "float_map";
+    private static final Set<FloatMapDataJsonLoader<?>>   VALUES        = new HashSet<>();
+    private final        ResourceKey<Registry<T>>         registryKey;
     private final        ResourceLocation                 FILE_NAME;
     private final        HashMap<ResourceLocation, Float> FLOAT_MAP     = new HashMap<>();
     private final        HashMap<TagKey<T>, Float>        TAG_FLOAT_MAP = new HashMap<>();

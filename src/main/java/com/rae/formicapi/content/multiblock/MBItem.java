@@ -17,7 +17,9 @@ import org.lwjgl.system.NonnullDefault;
 @NonnullDefault
 @SuppressWarnings("unused")
 public class MBItem extends BlockItem {
-    /** @throws IllegalArgumentException if {@code block} doesn't implement {@link IMBController} */
+    /**
+     * @throws IllegalArgumentException if {@code block} doesn't implement {@link IMBController}
+     */
     public MBItem(Block block, Properties properties) {
         super(block, properties);
         if (!(block instanceof IMBController)) {

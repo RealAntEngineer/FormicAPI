@@ -37,37 +37,47 @@ import java.util.Objects;
 public abstract class MBController extends DirectionalBlock implements IMBController {
     final MBStructureBlock structure;
 
-    /** @param structure the {@link MBStructureBlock} used to fill out the rest of this multiblock */
+    /**
+     * @param structure the {@link MBStructureBlock} used to fill out the rest of this multiblock
+     */
     protected MBController(Properties properties, MBStructureBlock structure) {
         super(properties);
         this.structure = structure;
         this.registerDefaultState(this.defaultBlockState().setValue(FACING, Direction.NORTH));
     }
 
-    /** Faces the placed block toward whichever side the player clicked. */
+    /**
+     * Faces the placed block toward whichever side the player clicked.
+     */
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         return Objects.requireNonNull(super.getStateForPlacement(context)).setValue(FACING, context.getClickedFace());
 
     }
 
-    /** Fills out the rest of the multiblock with {@link MBStructureBlock}s once the controller is placed. */
+    /**
+     * Fills out the rest of the multiblock with {@link MBStructureBlock}s once the controller is placed.
+     */
     @Override
     public void setPlacedBy(Level worldIn, BlockPos pos, BlockState state, @Nullable LivingEntity entity, ItemStack stack) {
         super.setPlacedBy(worldIn, pos, state, entity, stack);
         repairStructure(worldIn, state, pos, state.getValue(FACING));
     }
 
-    /** Clips {@link IMBController#getGlobalShape} down to this single block's space. */
-    @Override
-    public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return Shapes.join(getGlobalShape(state, level, pos, context), Shapes.block(), BooleanOp.AND);
-    }
-
-    /** Registers {@code FACING}; add any additional shape-driving properties here in subclasses. */
+    /**
+     * Registers {@code FACING}; add any additional shape-driving properties here in subclasses.
+     */
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         super.createBlockStateDefinition(builder);
         builder.add(FACING);
+    }
+
+    /**
+     * Clips {@link IMBController#getGlobalShape} down to this single block's space.
+     */
+    @Override
+    public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return Shapes.join(getGlobalShape(state, level, pos, context), Shapes.block(), BooleanOp.AND);
     }
 
     @Override

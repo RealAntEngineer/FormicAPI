@@ -1,7 +1,6 @@
 package com.rae.formicapi.content.config;
 
 import net.createmod.catnip.config.ConfigBase;
-
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModLoadingContext;
@@ -28,6 +27,16 @@ public class FormicAPIConfigs {
         return CONFIGS.get(type);
     }
 
+    public static void register(ModLoadingContext context, ModContainer container) {
+        COMMON = register(FormicAPICfgCommon::new, ModConfig.Type.COMMON);
+        //COMMON = register(CSCfgCommon::new, ModConfig.Type.COMMON);
+
+        for (Map.Entry<ModConfig.Type, ConfigBase> pair : CONFIGS.entrySet())
+            container.registerConfig(pair.getKey(), pair.getValue().specification);
+
+        //BlockStressValues.registerProvider(context.getActiveNamespace(), SERVER.kinetics.stressValues);
+    }
+
     @SuppressWarnings("SameParameterValue")
     private static <T extends ConfigBase> T register(Supplier<T> factory, @SuppressWarnings("SameParameterValue") ModConfig.Type side) {
         Pair<T, ModConfigSpec> specPair = new ModConfigSpec.Builder().configure((builder) -> {
@@ -39,16 +48,6 @@ public class FormicAPIConfigs {
         config.specification = specPair.getRight();
         CONFIGS.put(side, config);
         return config;
-    }
-
-    public static void register(ModLoadingContext context, ModContainer container) {
-        COMMON = register(FormicAPICfgCommon::new, ModConfig.Type.COMMON);
-        //COMMON = register(CSCfgCommon::new, ModConfig.Type.COMMON);
-
-        for (Map.Entry<ModConfig.Type, ConfigBase> pair : CONFIGS.entrySet())
-            container.registerConfig(pair.getKey(), pair.getValue().specification);
-
-        //BlockStressValues.registerProvider(context.getActiveNamespace(), SERVER.kinetics.stressValues);
     }
 
     @SubscribeEvent

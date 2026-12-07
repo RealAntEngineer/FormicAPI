@@ -20,7 +20,7 @@ public class CodecUtil {
                 ).apply(instance, Pair::of)
         ).flatXmap(
                 pair -> {
-                    List<K> keys = pair.getFirst();
+                    List<K> keys   = pair.getFirst();
                     List<V> values = pair.getSecond();
                     if (keys.size() != values.size()) {
                         return DataResult.error(() ->

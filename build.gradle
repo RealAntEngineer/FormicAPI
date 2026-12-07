@@ -313,6 +313,20 @@ publishing {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
+    options.compilerArgs += ['--add-modules', 'jdk.incubator.vector'] // for SIMD
+}
+
+tasks.register('bench', JavaExec) {
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    doFirst { println "bench runs on: " + (javaLauncher.isPresent() ? javaLauncher.get().metadata.installationPath : System.getProperty('java.home')) }
+
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.rae.exemple.MatrixMultiplyExample'
+    jvmArgs '--add-modules', 'jdk.incubator.vector',
+            '-XX:+UnlockDiagnosticVMOptions', '-XX:+DebugNonSafepoints', '-Xmx3g'
+    //args((project.findProperty('benchArgs') ?: 'serial 8 128 100 5 20').toString().split(' '))
 }
 
 

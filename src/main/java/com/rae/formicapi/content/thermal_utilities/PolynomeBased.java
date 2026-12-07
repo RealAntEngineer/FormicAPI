@@ -18,74 +18,16 @@ public class PolynomeBased {
     EnumMap<Phase, Polynomial2D> PHrhoFunc; // rho (h, lnP)
     EnumMap<Phase, Polynomial2D> PSHFunc;   // H   (s, lnP)
 
-    private double uBelow(float P) {
-        return Math.sqrt(Math.max(Math.log(Pc / (double) P), 0.0));
-    }
-
-    /** JSON variable "signed_fifth_root": sign(d) * |d|^(1/5), d = ln(P/Pc). Negative below Pc. */
-    private double uTc(float P) {
-        double d = Math.log(P / (double) Pc);
-        return Math.signum(d) * Math.pow(Math.abs(d), 0.2);
-    }
-
-    /** h / s of a dome component (LIQUID or VAPOR) at saturation. */
-    private double hSat(Phase phase, float P) {
-        return (phase == Phase.LIQUID ? PHSatL : PHSatV).evaluate(uBelow(P));
-    }
-
-    private double sSat(Phase phase, float P) {
-        return (phase == Phase.LIQUID ? PSSatL : PSSatV).evaluate(uBelow(P));
-    }
-
-    // In a mix (dome) every component is evaluated at its own saturation point;
-    // a single phase is evaluated at the state itself.
-
     public float getT(float P, float H) {
         Phase.PhaseMix mix = phaseH(P, H);
-        double lnP = Math.log(P);
-        double T = 0;
+        double         lnP = Math.log(P);
+        double         T   = 0;
         for (int i = 0; i < mix.phases().length; i++) {
-            Phase phase = mix.phases()[i];
-            double h = mix.phases().length == 1 ? H : hSat(phase, P);//we need to get the saturated lines
+            Phase  phase = mix.phases()[i];
+            double h     = mix.phases().length == 1 ? H : hSat(phase, P);//we need to get the saturated lines
             T += mix.fractions()[i] * PHTFunc.get(phase).evaluate(h, lnP);
         }
         return (float) T;
-    }
-
-    public float getS(float P, float H) {
-        Phase.PhaseMix mix = phaseH(P, H);
-        double lnP = Math.log(P);
-        double S = 0;
-        for (int i = 0; i < mix.phases().length; i++) {
-            Phase phase = mix.phases()[i];
-            double h = mix.phases().length == 1 ? H : hSat(phase, P);
-            S += mix.fractions()[i] * PHSFunc.get(phase).evaluate(h, lnP);
-        }
-        return (float) S;
-    }
-
-    public float getH(float P, float S) {
-        Phase.PhaseMix mix = phaseS(P, S);
-        double lnP = Math.log(P);
-        double H = 0;
-        for (int i = 0; i < mix.phases().length; i++) {
-            Phase phase = mix.phases()[i];
-            double s = mix.phases().length == 1 ? S : sSat(phase, P);
-            H += mix.fractions()[i] * PSHFunc.get(phase).evaluate(s, lnP);
-        }
-        return (float) H;
-    }
-
-    public float getRho(float P, float H) {
-        Phase.PhaseMix mix = phaseH(P, H);
-        double lnP = Math.log(P);
-        double v = 0; // specific volume mixes linearly: 1/rho = sum x_i / rho_i
-        for (int i = 0; i < mix.phases().length; i++) {
-            Phase phase = mix.phases()[i];
-            double h = mix.phases().length == 1 ? H : hSat(phase, P);
-            v += mix.fractions()[i] / PHrhoFunc.get(phase).evaluate(h, lnP);
-        }
-        return (float) (1.0 / v);
     }
 
     public Phase.PhaseMix phaseH(float P, float H) {
@@ -118,6 +60,52 @@ public class PolynomeBased {
         }
     }
 
+    /**
+     * h / s of a dome component (LIQUID or VAPOR) at saturation.
+     */
+    private double hSat(Phase phase, float P) {
+        return (phase == Phase.LIQUID ? PHSatL : PHSatV).evaluate(uBelow(P));
+    }
+
+    /**
+     * JSON variable "signed_fifth_root": sign(d) * |d|^(1/5), d = ln(P/Pc). Negative below Pc.
+     */
+    private double uTc(float P) {
+        double d = Math.log(P / (double) Pc);
+        return Math.signum(d) * Math.pow(Math.abs(d), 0.2);
+    }
+
+    // In a mix (dome) every component is evaluated at its own saturation point;
+    // a single phase is evaluated at the state itself.
+
+    private double uBelow(float P) {
+        return Math.sqrt(Math.max(Math.log(Pc / (double) P), 0.0));
+    }
+
+    public float getS(float P, float H) {
+        Phase.PhaseMix mix = phaseH(P, H);
+        double         lnP = Math.log(P);
+        double         S   = 0;
+        for (int i = 0; i < mix.phases().length; i++) {
+            Phase  phase = mix.phases()[i];
+            double h     = mix.phases().length == 1 ? H : hSat(phase, P);
+            S += mix.fractions()[i] * PHSFunc.get(phase).evaluate(h, lnP);
+        }
+        return (float) S;
+    }
+
+    public float getH(float P, float S) {
+        Phase.PhaseMix mix = phaseS(P, S);
+        double         lnP = Math.log(P);
+        double         H   = 0;
+        for (int i = 0; i < mix.phases().length; i++) {
+            Phase  phase = mix.phases()[i];
+            double s     = mix.phases().length == 1 ? S : sSat(phase, P);
+            H += mix.fractions()[i] * PSHFunc.get(phase).evaluate(s, lnP);
+        }
+        return (float) H;
+    }
+
     public Phase.PhaseMix phaseS(float P, float S) {
 
         //for now no solid (too complex)
@@ -146,5 +134,21 @@ public class PolynomeBased {
                     new float[]{1 - (S - sL) / (sV - sL), (S - sL) / (sV - sL)
                     });
         }
+    }
+
+    private double sSat(Phase phase, float P) {
+        return (phase == Phase.LIQUID ? PSSatL : PSSatV).evaluate(uBelow(P));
+    }
+
+    public float getRho(float P, float H) {
+        Phase.PhaseMix mix = phaseH(P, H);
+        double         lnP = Math.log(P);
+        double         v   = 0; // specific volume mixes linearly: 1/rho = sum x_i / rho_i
+        for (int i = 0; i < mix.phases().length; i++) {
+            Phase  phase = mix.phases()[i];
+            double h     = mix.phases().length == 1 ? H : hSat(phase, P);
+            v += mix.fractions()[i] / PHrhoFunc.get(phase).evaluate(h, lnP);
+        }
+        return (float) (1.0 / v);
     }
 }
