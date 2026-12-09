@@ -4,7 +4,7 @@ import com.rae.formicapi.foundation.math.operators.linear.MutableMatrix;
 import com.rae.formicapi.foundation.math.operators.vectors.IntegerVector;
 import com.rae.formicapi.foundation.math.operators.vectors.RealVector;
 import jdk.incubator.vector.FloatVector;
-import jdk.incubator.vector.VectorOperators;
+import jdk.incubator.vector.VectorMask;
 import jdk.incubator.vector.VectorSpecies;
 
 import java.util.Arrays;
@@ -12,31 +12,38 @@ import java.util.Arrays;
 /**
  * SIMD (Vector API) twin of {@link CpuPaddedCSRMatrixF}.
  *
- * <p><b>Storage:</b> the per-row stride is {@code nnzPerRow} rounded UP to a
- * multiple of the SIMD width. Every row is therefore a whole number of full
- * vectors, and {@link #apply} needs no masks and no scalar tails: one load of
- * the values plus one hardware gather of {@code x[colIndex]} per vector, then a
- * single lane reduction per row. A masked vector costs the same as a full one,
- * so the extra slots are free in compute; they only cost memory (e.g. 7 nnz
- * becomes 8 lanes on AVX2, 16 on AVX-512).
+ * <p><b>Storage (SELL-C with C = SIMD width):</b> rows are grouped into blocks
+ * of {@code LANES} consecutive rows, and inside a block the data is stored
+ * slot-major: all {@code LANES} rows' slot 0, then all rows' slot 1, and so on.
+ * <pre>
+ *   index(row, slot) = (row / LANES) * (nnzPerRow * LANES) + slot * LANES + (row % LANES)
+ * </pre>
+ * One vector therefore holds slot {@code k} of {@code LANES} different rows.
+ * {@link #apply} runs {@code nnzPerRow} gather+FMA steps per block and writes
+ * {@code LANES} results with a single store: no per-row lane reduction, no
+ * padding along the row (only the last block can have unused rows), and every
+ * gathered lane is useful. Memory is {@code ~rows * nnzPerRow}, with no rounding
+ * of {@code nnzPerRow} up to the vector width.
  *
- * <p>{@code nnzPerRow} stays the <i>logical</i> capacity: {@code setRow},
- * {@code findIndex}, {@code getRowValues} and {@code getRowCols} only expose
- * the first {@code nnzPerRow} slots of each row. The slots beyond it are
- * always value 0 / column = row.
+ * <p>Blocks (not rows) are what get split across the {@link CpuExecutor}, so
+ * each worker runs whole blocks.
  *
- * <p>The executor is optional: without one (or below its parallel threshold)
- * {@code apply} and {@code transposeApply} run serially on the calling thread.
- * With one, rows are split across workers and each worker runs SIMD on its own range.
+ * <p>Padding: slots {@code count..nnzPerRow-1} of a row hold value 0 and column
+ * = row; rows past {@code rows()} in the last block hold value 0 and column 0.
+ * Both are gathered like real entries (the gather needs a valid index) and
+ * contribute exactly 0.
  *
  * <p>Differences from the scalar class:
  * <ul>
- *     <li>{@code apply} accumulates in {@code float} lanes with FMA (the scalar version
- *     accumulated in {@code double}), so results can differ in the last bits.</li>
+ *     <li>{@code apply} accumulates in {@code float} with FMA (the scalar
+ *     version accumulated in {@code double}), so results can differ in the last bits.</li>
  *     <li>{@code transposeApply} is unchanged and scalar, see the comment there.</li>
  *     <li>{@code resize} now sets {@code cols = newCols} (the original assigned
  *     {@code newRows}, which only works for square matrices).</li>
  * </ul>
+ *
+ * <p>The executor is optional: without one (or below its parallel threshold)
+ * {@code apply} and {@code transposeApply} run serially on the calling thread.
  *
  * <p>Requires {@code --add-modules jdk.incubator.vector} at compile and run time.
  *
@@ -46,30 +53,43 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
 
     private static final VectorSpecies<Float> S     = FloatVector.SPECIES_PREFERRED;
     private static final int                  LANES = S.length();
+    // LANES is a power of two on every platform HotSpot supports.
+    private static final int                  SHIFT = Integer.numberOfTrailingZeros(LANES);
+    private static final int                  MASK  = LANES - 1;
 
-    /** Logical entries per row, as requested by the caller. */
+    /** Entries per row. */
     private final int     nnzPerRow;
-    /** Physical row stride: nnzPerRow rounded up to a multiple of the SIMD width. */
-    private final int     stride;
+    /** Floats per block of LANES rows: nnzPerRow * LANES. */
+    private final int     blockElems;
     private       int     rows;
     private       int     cols;
     private       float[] values;
     private       int[]   colIndex;
 
     public CpuSimdPaddedCSRMatrixF(int rows, int cols, int nnzPerRow) {
+        if (nnzPerRow <= 0) throw new IllegalArgumentException("nnzPerRow must be > 0");
         this.rows = rows;
         this.cols = cols;
         this.nnzPerRow = nnzPerRow;
-        this.stride = paddedStride(nnzPerRow);
+        this.blockElems = nnzPerRow * LANES;
 
         // Zero-initialised: value 0, column 0 (always a valid gather index).
-        this.values = new float[rows * stride];
-        this.colIndex = new int[rows * stride];
+        this.values = new float[blockCount(rows) * blockElems];
+        this.colIndex = new int[blockCount(rows) * blockElems];
+    }
+
+    private static int blockCount(int rows) {
+        return (rows + LANES - 1) >> SHIFT;
+    }
+
+    /** Index of slot 0 of {@code row}; slot k is at {@code rowBase(row) + k * LANES}. */
+    private int rowBase(int row) {
+        return (row >> SHIFT) * blockElems + (row & MASK);
     }
 
     @Override
     public void resize(int newRows, int newCols) {
-        int requiredLength = newRows * stride;
+        int requiredLength = blockCount(newRows) * blockElems;
 
         if (requiredLength > values.length) {
             values = Arrays.copyOf(values, requiredLength);
@@ -84,20 +104,22 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
     public void add(int row, int col, double value) {
         if (value == 0.0) return;
 
-        values[findIndex(row, col)] += value;
+        int idx = findIndex(row, col);
+        values[idx] += value;
     }
 
     @Override
     public void set(int row, int col, double value) {
-        values[findIndex(row, col)] = (float) value;
+        int idx = findIndex(row, col);
+        values[idx] = (float) value;
     }
 
     private int findIndex(int row, int col) {
-        int base = row * stride;
+        int base = rowBase(row);
 
         for (int i = 0; i < nnzPerRow; i++) {
-            if (colIndex[base + i] == col) {
-                return base + i;
+            if (colIndex[base + i * LANES] == col) {
+                return base + i * LANES;
             }
         }
 
@@ -117,16 +139,16 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
             );
         }
 
-        int base = row * stride;
+        int base = rowBase(row);
         for (int i = 0; i < count; i++) {
-            colIndex[base + i] = newCols[i];
-            values[base + i] = (float) newValues[i];
+            colIndex[base + i * LANES] = newCols[i];
+            values[base + i * LANES] = (float) newValues[i];
         }
-        // Every slot up to the physical stride is gathered by apply(), so all of
-        // them must hold value 0 and a valid column (the diagonal).
-        for (int i = count; i < stride; i++) {
-            colIndex[base + i] = row;
-            values[base + i] = 0.0f;
+        // Unused slots: value 0 and column = diagonal. apply() gathers every slot,
+        // so they must stay valid indices.
+        for (int i = count; i < nnzPerRow; i++) {
+            colIndex[base + i * LANES] = row;
+            values[base + i * LANES] = 0.0f;
         }
     }
 
@@ -135,16 +157,48 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
         if (x instanceof CpuSimdFloatVector xCpu && result instanceof CpuSimdFloatVector resCpu) {
             final float[] xArr      = xCpu.array();
             final float[] resultArr = resCpu.array();
+            final int     blocks    = blockCount(rows);
 
             if (executor == null || rows < executor.getParallelThreshold()) {
-                csrApply(stride, xArr, resultArr, 0, rows);
+                csrApply(xArr, resultArr, 0, blocks);
                 return;
             }
 
-            executor.parallelFor(rows, (start, end) ->
-                    csrApply(stride, xArr, resultArr, start, end));
+            // Split by block: a block is LANES rows and the unit one vector step produces.
+            executor.parallelFor(blocks, (startBlock, endBlock) -> csrApply(xArr, resultArr, startBlock, endBlock));
         } else {
             throw new IllegalArgumentException("For a cpu simd backend matrix, you need cpu simd backend vectors");
+        }
+    }
+
+    /**
+     * SpMV over blocks {@code [startBlock, endBlock)}. One block = {@code LANES}
+     * consecutive rows: per slot, one value load, one gather of x, one FMA; then a
+     * single store of {@code LANES} results.
+     *
+     * <p>Every load is a full vector at {@code block * blockElems + slot * LANES},
+     * which is always inside the arrays (they hold whole blocks), so the gather's
+     * full-width index load is in bounds. Only the final store can be partial
+     * (when {@code rows % LANES != 0}); that one uses a mask, which is safe for
+     * plain (non-indexed) stores.
+     */
+    private void csrApply(float[] x, float[] out, int startBlock, int endBlock) {
+        for (int b = startBlock; b < endBlock; b++) {
+            final int base = b * blockElems;
+
+            // First slot initializes the accumulator (no zero vector, no wasted FMA).
+            FloatVector acc = FloatVector.fromArray(S, values, base)
+                    .mul(FloatVector.fromArray(S, x, 0, colIndex, base));
+            for (int k = LANES; k < blockElems; k += LANES)
+                acc = FloatVector.fromArray(S, values, base + k)
+                        .fma(FloatVector.fromArray(S, x, 0, colIndex, base + k), acc);
+
+            final int r = b << SHIFT;
+            if (r + LANES <= rows) {
+                acc.intoArray(out, r);
+            } else {
+                acc.intoArray(out, r, S.indexInRange(r, rows));
+            }
         }
     }
 
@@ -155,9 +209,9 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
 
     /**
      * Scalar on purpose. This is a scatter-add, and a SIMD scatter cannot
-     * express it: within one row the padding slots point at the diagonal, which
-     * can also hold a real entry, so one vector would contain duplicate target
-     * columns and a SIMD scatter would silently drop contributions.
+     * express it: a row's unused slots point at the diagonal, which can also
+     * hold a real entry, so one vector could contain duplicate target columns
+     * and a SIMD scatter would silently drop contributions.
      */
     @Override
     public void transposeApply(RealVector x, RealVector result) {
@@ -172,11 +226,9 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
                 return;
             }
 
-            // Each worker accumulates into a private buffer, summed into resultArr at the end.
-            executor.parallelForAccumulate(rows, resultArr, (start, end, local) -> {
-                transposeApplyRange(start, end, xArr, local);
-
-            });
+            // Each worker accumulates ITS OWN [start, end) into a private buffer, summed into resultArr at the end.
+            executor.parallelForAccumulate(rows, resultArr, (start, end, local) ->
+                    transposeApplyRange(start, end, xArr, local));
         } else {
             throw new IllegalArgumentException("For a cpu simd backend matrix, you need cpu simd backend vectors");
         }
@@ -184,10 +236,10 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
 
     private void transposeApplyRange(int start, int end, float[] xArr, float[] resultArr) {
         for (int r = start; r < end; r++) {
-            int    base = r * stride;
-            float xr   = xArr[r];
+            int    base = rowBase(r);
+            double xr   = xArr[r];
             for (int i = 0; i < nnzPerRow; i++) {
-                resultArr[colIndex[base + i]] += (values[base + i] * xr);
+                resultArr[colIndex[base + i * LANES]] += (float) (values[base + i * LANES] * xr);
             }
         }
     }
@@ -204,11 +256,11 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
 
     @Override
     public double get(int r, int c) {
-        int base = r * stride;
+        int base = rowBase(r);
 
         for (int i = 0; i < nnzPerRow; i++) {
-            if (colIndex[base + i] == c) {
-                return values[base + i];
+            if (colIndex[base + i * LANES] == c) {
+                return values[base + i * LANES];
             }
         }
 
@@ -222,57 +274,23 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
 
     @Override
     public double[] getRowValues(int r) {
-        int base = r * stride;
+        int base = rowBase(r);
 
         double[] out = new double[nnzPerRow];
         for (int i = 0; i < nnzPerRow; i++) {
-            out[i] = values[base + i];
+            out[i] = values[base + i * LANES];
         }
         return out;
     }
 
     @Override
     public int[] getRowCols(int r) {
-        int base = r * stride;
+        int base = rowBase(r);
 
         int[] out = new int[nnzPerRow];
-        System.arraycopy(colIndex, base, out, 0, nnzPerRow);
-
-        return out;
-    }
-
-    // ------------------------------------------------------------------
-    // Padded CSR (ELL-like) SpMV: out[r] = sum_k vals[r*stride+k] * x[cols[r*stride+k]]
-    // ------------------------------------------------------------------
-
-    /** Smallest multiple of {@link #LANES} that is >= {@code nnz} (and at least one vector). */
-    private static int paddedStride(int nnz) {
-        return Math.max(1, (nnz + LANES - 1) / LANES) * LANES;
-    }
-
-    /**
-     * Row-wise SpMV over rows {@code [startRow, endRow)}.
-     *
-     * <p>PRECONDITION: {@code stride % LANES == 0} and {@code stride >= LANES}
-     * (use {@link #paddedStride}), and {@code vals.length, cols.length >= endRow * stride}.
-     * Every row is then a whole number of full vectors, so there are no masks and no
-     * scalar tails, and the gather's full-width index load is always in bounds.
-     *
-     * <p>Padding slots must hold value 0 and a valid column (the diagonal);
-     * they are gathered like any other slot and contribute exactly 0.
-     */
-    private void csrApply(int stride, float[] x, float[] out, int startRow, int endRow) {
-        for (int r = startRow; r < endRow; r++) {
-            final int base = r * stride;
-
-            // The first vector initializes the accumulator, so a one-vector row
-            // (the common case) costs a single multiply: no zero vector, no extra FMA.
-            FloatVector acc = FloatVector.fromArray(S, values, base)
-                    .mul(FloatVector.fromArray(S, x, 0, colIndex, base));
-            for (int k = LANES; k < stride; k += LANES)
-                acc = FloatVector.fromArray(S, values, base + k)
-                                 .fma(FloatVector.fromArray(S, x, 0, colIndex, base + k), acc);
-            out[r] = acc.reduceLanes(VectorOperators.ADD);
+        for (int i = 0; i < nnzPerRow; i++) {
+            out[i] = colIndex[base + i * LANES];
         }
+        return out;
     }
 }

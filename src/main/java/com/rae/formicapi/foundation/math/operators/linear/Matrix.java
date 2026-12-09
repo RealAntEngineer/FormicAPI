@@ -52,7 +52,9 @@ public interface Matrix extends DifferentiableOperator {
      * @param result output vector of length {@link #rows()}, overwritten with Ax
      */
     @Deprecated
-    void multiply(double[] x, double[] result);
+    default void multiply(double[] x, double[] result) {
+        throw new RuntimeException("Unsuported, use vector version instead");
+    };
 
     @Override
     default int inputSize() {

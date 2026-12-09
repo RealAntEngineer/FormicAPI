@@ -47,7 +47,7 @@ public final class MatrixMultiplyExample {
 
     public static void main(String[] args) throws IOException {
         String mode       = args.length > 0 ? args[0] : "both";
-        int    threads    = args.length > 1 ? Integer.parseInt(args[1]) : 6;
+        int    threads    = args.length > 1 ? Integer.parseInt(args[1]) : 4;
         int    n          = args.length > 2 ? Integer.parseInt(args[2]) : 150;
         int    iterations = args.length > 3 ? Integer.parseInt(args[3]) : 10;
         int    rounds     = args.length > 4 ? Integer.parseInt(args[4]) : 5;
@@ -225,10 +225,12 @@ public final class MatrixMultiplyExample {
 
         double best = Double.MAX_VALUE;
         for (int r = 0; r < rounds; r++) {
-            long start = System.nanoTime();
-            for (int i = 0; i < iterations; i++)
+            long elapsed = 0;
+            for (int i = 0; i < iterations; i++) {
+                long start = System.nanoTime();
                 apply.run();
-            long elapsed = System.nanoTime() - start;
+                elapsed += System.nanoTime() - start;
+            }
 
             double usPerApply = elapsed / 1_000.0 / iterations;
             double nsPerRow   = (double) elapsed / iterations / rows;
