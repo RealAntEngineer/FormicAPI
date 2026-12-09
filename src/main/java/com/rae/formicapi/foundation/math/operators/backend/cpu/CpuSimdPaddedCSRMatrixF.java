@@ -176,19 +176,10 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
                 return;
             }
 
-            final float[] vals = values;
-            final int[]   cols = colIndex;
-            final int     nnz  = nnzPerRow;
-            final int     str  = stride;
-
             // Each worker accumulates into a private buffer, summed into resultArr at the end.
             executor.parallelForAccumulate(rows, resultArr, (start, end, local) -> {
-                for (int r = start; r < end; r++) {
-                    int    base = r * str;
-                    double xr   = xArr[r];
-                    for (int i = 0; i < nnz; i++)
-                        local[cols[base + i]] += vals[base + i] * xr;
-                }
+                transposeApplyRange(0, rows, xArr, local);
+
             });
         } else {
             throw new IllegalArgumentException("For a cpu backend matrix, you need cpu simd backend vectors");

@@ -66,6 +66,7 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
     // O(outputSize) clear + reduce cost per call, which is wasteful when
     // outputSize is much larger than the number of actual writes per call.
     private final double[][] accumBuffersD;
+    private final float[][] accumBuffersF;
 
     /**
      * Every {@code parallelFor}/{@code parallelReduceDouble}/{@code parallelReduceFloat}/
@@ -131,6 +132,7 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
         this.doubleResults = new double[threads];
         this.floatResults = new float[threads];
         this.accumBuffersD = new double[threads][];
+        this.accumBuffersF = new float[threads][];
 
         for (int i = 0; i < threads; i++) {
             workers[i] = new CpuWorkerThread(this, i);
@@ -386,14 +388,14 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
      * compute work, so leaving it serial would cap the overall speedup by
      * Amdahl's law regardless of how well the compute phase scales.
      */
-    public void parallelForAccumulate(int size, double[] output, AccumulateTask task) {
+    public void parallelForAccumulate(int size, double[] output, DoubleAccumulateTask task) {
         if (size <= 0)
             return;
 
         submitAndAwait(new AccumulateDoubleJob(size, output, task));
     }
 
-    public void parallelForAccumulate(int size, float[] output, AccumulateTask task) {
+    public void parallelForAccumulate(int size, float[] output, FloatAccumulateTask task) {
         if (size <= 0)
             return;
 
@@ -539,10 +541,14 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
         }
     }
 
+    //THAT AN ANTI DESIGN PATERN
+    @Deprecated
     private void ensureAccumBuffers(int outputSize) {
         if (accumOutputSize != outputSize) {
-            for (int i = 0; i < threads; i++)
+            for (int i = 0; i < threads; i++) {
                 accumBuffersD[i] = new double[outputSize];
+                accumBuffersF[i] = new float[outputSize];
+            }
             accumOutputSize = outputSize;
         }
     }
@@ -563,9 +569,15 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
     }
 
     @FunctionalInterface
-    public interface AccumulateTask {
+    public interface DoubleAccumulateTask {
         void run(int start, int end, double[] local);
     }
+
+    @FunctionalInterface
+    public interface FloatAccumulateTask {
+        void run(int start, int end, float[] local);
+    }
+
 
     /**
      * Dedicated worker thread class instead of an anonymous {@code Thread}
@@ -769,10 +781,10 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
     }
 
     private final class AccumulateDoubleJob extends Job<Void> {
-        private final AccumulateTask task;
-        private final double[]       output;
+        private final DoubleAccumulateTask task;
+        private final double[]             output;
 
-        AccumulateDoubleJob(int size, double[] output, AccumulateTask task) {
+        AccumulateDoubleJob(int size, double[] output, DoubleAccumulateTask task) {
             super(size);
             this.output = output;
             this.task = task;
@@ -815,10 +827,10 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
     }
 
     private final class AccumulateFloatJob extends Job<Void> {
-        private final AccumulateTask task;
-        private final float[]       output;
+        private final FloatAccumulateTask task;
+        private final float[]              output;
 
-        AccumulateFloatJob(int size, float[] output, AccumulateTask task) {
+        AccumulateFloatJob(int size, float[] output, FloatAccumulateTask task) {
             super(size);
             this.output = output;
             this.task = task;
@@ -827,7 +839,7 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
         @Override
         void runRange(int id, int start, int end) {
             if (start < end)
-                task.run(start, end, accumBuffersD[id]);
+                task.run(start, end, accumBuffersF[id]);
         }
 
         @Override
@@ -840,10 +852,10 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
             // this job is currently being drained from - dispatcherThread
             // would then be waiting on a latch only itself could count down.
             new ForJob(output.length, (start, end) -> {
-                for (double[] local : accumBuffersD) {
+                for (float[] local : accumBuffersF) {
                     for (int i = start; i < end; i++) {
-                        output[i] += (float) local[i];
-                        local[i] = 0.0d;
+                        output[i] += local[i];
+                        local[i] = 0.0f;
                     }
                 }
             }).execute();
@@ -854,7 +866,7 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
         @Override
         void beforeDispatch() {
             // Must happen before workers see this job (they index straight
-            // into accumBuffersD[id]) and must happen exactly once per call,
+            // into accumBuffersF[id]) and must happen exactly once per call,
             // not once per worker - hence here, not in runRange.
             ensureAccumBuffers(output.length);
         }

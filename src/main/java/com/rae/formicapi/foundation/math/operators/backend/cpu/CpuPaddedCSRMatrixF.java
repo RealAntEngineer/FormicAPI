@@ -210,22 +210,13 @@ public class CpuPaddedCSRMatrixF extends CpuExecutable implements MutableMatrix 
                 return;
             }
 
-            final float[] vals = values;
-            final int[]    cols = colIndex;
-            final int      nnz  = nnzPerRow;
-
             // Scatter-add: two different row ranges can write the same
             // output column, so a plain parallelFor would race on
             // `resultArr`. Each worker accumulates into its own private
             // buffer instead, and the buffers get summed into resultArr
             // once every row is done.
             executor.parallelForAccumulate(rows, resultArr, (start, end, local) -> {
-                for (int r = start; r < end; r++) {
-                    int    base = r * nnz;
-                    double xr   = xArr[r];
-                    for (int i = 0; i < nnz; i++)
-                        local[cols[base + i]] += vals[base + i] * xr;
-                }
+                transposeApplyRange(start, end, local, xArr);
             });
         } else {
             throw new IllegalArgumentException("For a cpu backend matrix, you need to cpu backend vectors");
@@ -235,9 +226,9 @@ public class CpuPaddedCSRMatrixF extends CpuExecutable implements MutableMatrix 
     private void transposeApplyRange(int start, int end, float[] xArr, float[] resultArr) {
         for (int r = start; r < end; r++) {
             int    base = r * nnzPerRow;
-            double xr   = xArr[r];
+            float xr   = xArr[r];
             for (int i = 0; i < nnzPerRow; i++) {
-                resultArr[colIndex[base + i]] += (float) (values[base + i] * xr);
+                resultArr[colIndex[base + i]] += values[base + i] * xr;
             }
         }
     }
