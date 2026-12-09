@@ -48,10 +48,10 @@ public final class MatrixMultiplyExample {
     public static void main(String[] args) throws IOException {
         String mode       = args.length > 0 ? args[0] : "both";
         int    threads    = args.length > 1 ? Integer.parseInt(args[1]) : 6;
-        int    n          = args.length > 2 ? Integer.parseInt(args[2]) : 128;
+        int    n          = args.length > 2 ? Integer.parseInt(args[2]) : 150;
         int    iterations = args.length > 3 ? Integer.parseInt(args[3]) : 10;
         int    rounds     = args.length > 4 ? Integer.parseInt(args[4]) : 5;
-        int    warmup     = args.length > 5 ? Integer.parseInt(args[5]) : 2;
+        int    warmup     = args.length > 5 ? Integer.parseInt(args[5]) : 20;
 
         boolean runSerial   = mode.equals("serial") || mode.equals("both");
         boolean runParallel = mode.equals("parallel") || mode.equals("both");
@@ -104,7 +104,7 @@ public final class MatrixMultiplyExample {
             run("serialD", rows, iterations, rounds, warmup, () -> matrixSerial.apply(x, serial));
             run("serialF", rows, iterations, rounds, warmup, () -> matrixSerialF.apply(xF, serialF));
             matrixSimd.setExecutor(null);
-            //run("simdSerialF", rows, iterations, rounds, warmup, () -> matrixSimd.apply(xSimd, simdSerialF));
+            run("simdSerialF", rows, iterations, rounds, warmup, () -> matrixSimd.apply(xSimd, simdSerialF));
 
         }
 

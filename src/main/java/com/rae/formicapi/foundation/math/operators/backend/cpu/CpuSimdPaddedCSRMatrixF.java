@@ -18,17 +18,20 @@ import java.util.Arrays;
  * the values plus one hardware gather of {@code x[colIndex]} per vector, then a
  * single lane reduction per row. A masked vector costs the same as a full one,
  * so the extra slots are free in compute; they only cost memory (e.g. 7 nnz
- * becomes 8 lanes on AVX2, 16 on AVX-512). Rows are still split across the
- * {@link CpuExecutor}, so each worker runs SIMD on its own row range.
+ * becomes 8 lanes on AVX2, 16 on AVX-512).
  *
  * <p>{@code nnzPerRow} stays the <i>logical</i> capacity: {@code setRow},
  * {@code findIndex}, {@code getRowValues} and {@code getRowCols} only expose
  * the first {@code nnzPerRow} slots of each row. The slots beyond it are
  * always value 0 / column = row.
  *
+ * <p>The executor is optional: without one (or below its parallel threshold)
+ * {@code apply} and {@code transposeApply} run serially on the calling thread.
+ * With one, rows are split across workers and each worker runs SIMD on its own range.
+ *
  * <p>Differences from the scalar class:
  * <ul>
- *     <li>{@code apply} accumulates in {@code float} lanes (the scalar version
+ *     <li>{@code apply} accumulates in {@code float} lanes with FMA (the scalar version
  *     accumulated in {@code double}), so results can differ in the last bits.</li>
  *     <li>{@code transposeApply} is unchanged and scalar, see the comment there.</li>
  *     <li>{@code resize} now sets {@code cols = newCols} (the original assigned
@@ -81,14 +84,12 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
     public void add(int row, int col, double value) {
         if (value == 0.0) return;
 
-        int idx = findIndex(row, col);
-        values[idx] += value;
+        values[findIndex(row, col)] += value;
     }
 
     @Override
     public void set(int row, int col, double value) {
-        int idx = findIndex(row, col);
-        values[idx] = (float) value;
+        values[findIndex(row, col)] = (float) value;
     }
 
     private int findIndex(int row, int col) {
@@ -131,21 +132,17 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
 
     @Override
     public void apply(RealVector x, RealVector result) {
-        //if (executor == null) throw new RuntimeException("Executor wasn't setup");//TODO no
         if (x instanceof CpuSimdFloatVector xCpu && result instanceof CpuSimdFloatVector resCpu) {
             final float[] xArr      = xCpu.array();
             final float[] resultArr = resCpu.array();
-            final float[] vals      = values;
-            final int[]   cIdx      = colIndex;
-            final int     str       = stride;
 
             if (executor == null || rows < executor.getParallelThreshold()) {
-                csrApply(vals, cIdx, str, xArr, resultArr, 0, rows);
+                csrApply(stride, xArr, resultArr, 0, rows);
                 return;
             }
 
             executor.parallelFor(rows, (start, end) ->
-                    csrApply(vals, cIdx, str, xArr, resultArr, start, end));
+                    csrApply(stride, xArr, resultArr, start, end));
         } else {
             throw new IllegalArgumentException("For a cpu simd backend matrix, you need cpu simd backend vectors");
         }
@@ -160,14 +157,13 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
      * Scalar on purpose. This is a scatter-add, and a SIMD scatter cannot
      * express it: within one row the padding slots point at the diagonal, which
      * can also hold a real entry, so one vector would contain duplicate target
-     * columns and a SIMD scatter would silently drop contributions. The
-     * multiplies could be vectorized, but the scatter that follows dominates.
+     * columns and a SIMD scatter would silently drop contributions.
      */
     @Override
     public void transposeApply(RealVector x, RealVector result) {
         if (x instanceof CpuSimdFloatVector xCpu && result instanceof CpuSimdFloatVector resCpu) {
-            float[] xArr      = xCpu.array();
-            float[] resultArr = resCpu.array();
+            final float[] xArr      = xCpu.array();
+            final float[] resultArr = resCpu.array();
 
             Arrays.fill(resultArr, 0.0f);
 
@@ -178,20 +174,20 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
 
             // Each worker accumulates into a private buffer, summed into resultArr at the end.
             executor.parallelForAccumulate(rows, resultArr, (start, end, local) -> {
-                transposeApplyRange(0, rows, xArr, local);
+                transposeApplyRange(start, end, xArr, local);
 
             });
         } else {
-            throw new IllegalArgumentException("For a cpu backend matrix, you need cpu simd backend vectors");
+            throw new IllegalArgumentException("For a cpu simd backend matrix, you need cpu simd backend vectors");
         }
     }
 
     private void transposeApplyRange(int start, int end, float[] xArr, float[] resultArr) {
         for (int r = start; r < end; r++) {
             int    base = r * stride;
-            double xr   = xArr[r];
+            float xr   = xArr[r];
             for (int i = 0; i < nnzPerRow; i++) {
-                resultArr[colIndex[base + i]] += (float) (values[base + i] * xr);
+                resultArr[colIndex[base + i]] += (values[base + i] * xr);
             }
         }
     }
@@ -257,32 +253,25 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
     /**
      * Row-wise SpMV over rows {@code [startRow, endRow)}.
      *
-     * <p>PRECONDITION: {@code stride % LANES == 0} (use {@link #paddedStride}) and
-     * {@code vals.length, cols.length >= endRow * stride}. Every row is then a
-     * whole number of full vectors, so there are no masks and no scalar tails,
-     * and the gather's full-width index load is always in bounds.
+     * <p>PRECONDITION: {@code stride % LANES == 0} and {@code stride >= LANES}
+     * (use {@link #paddedStride}), and {@code vals.length, cols.length >= endRow * stride}.
+     * Every row is then a whole number of full vectors, so there are no masks and no
+     * scalar tails, and the gather's full-width index load is always in bounds.
      *
      * <p>Padding slots must hold value 0 and a valid column (the diagonal);
      * they are gathered like any other slot and contribute exactly 0.
      */
-    private static void csrApply(float[] vals, int[] cols, int stride, float[] x, float[] out, int startRow, int endRow) {
-        if (stride == LANES) {
-            // Common case (e.g. 7 or 8 nnz on AVX2): one vector per row.
-            for (int r = startRow; r < endRow; r++) {
-                final int base = r * LANES;
-                out[r] = FloatVector.fromArray(S, vals, base)
-                                    .mul(FloatVector.fromArray(S, x, 0, cols, base))
-                                    .reduceLanes(VectorOperators.ADD);
-            }
-            return;
-        }
-
+    private void csrApply(int stride, float[] x, float[] out, int startRow, int endRow) {
         for (int r = startRow; r < endRow; r++) {
-            final int   base = r * stride;
-            FloatVector acc  = FloatVector.zero(S);
-            for (int k = 0; k < stride; k += LANES)
-                acc = FloatVector.fromArray(S, vals, base + k)
-                                 .fma(FloatVector.fromArray(S, x, 0, cols, base + k), acc);
+            final int base = r * stride;
+
+            // The first vector initializes the accumulator, so a one-vector row
+            // (the common case) costs a single multiply: no zero vector, no extra FMA.
+            FloatVector acc = FloatVector.fromArray(S, values, base)
+                    .mul(FloatVector.fromArray(S, x, 0, colIndex, base));
+            for (int k = LANES; k < stride; k += LANES)
+                acc = FloatVector.fromArray(S, values, base + k)
+                                 .fma(FloatVector.fromArray(S, x, 0, colIndex, base + k), acc);
             out[r] = acc.reduceLanes(VectorOperators.ADD);
         }
     }

@@ -170,18 +170,19 @@ public class CpuPaddedCSRMatrixF extends CpuExecutable implements MutableMatrix 
     private void applyRange(int start, int end, float[] xArr, float[] resultArr) {
         for (int row = start; row < end; row++) {
             int    base = row * nnzPerRow;
-            double sum  = 0.0;
+            float sum  = 0.0f;
 
             for (int i = 0; i < nnzPerRow; i++) {
                 sum += values[base + i] * xArr[colIndex[base + i]];
             }
 
-            resultArr[row] = (float) sum;
+            resultArr[row] = sum;
         }
     }
 
     @Override
     public void multiply(double[] x, double[] result) {
+        //TODO do that by default
         throw new RuntimeException("Unsuported, use vector version instead");
         /*for (int r = 0; r < rows; r++) {
 
