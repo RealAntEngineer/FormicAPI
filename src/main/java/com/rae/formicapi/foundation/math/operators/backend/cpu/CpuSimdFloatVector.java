@@ -409,18 +409,20 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
      * element-wise multiply (MUL, 1) and divide (DIV, 1).
      */
     private static void binaryRange(VectorOperators.Binary op, float alpha, float[] d, float[] x, int start, int end) {
-        final boolean scaled = alpha != 1.0f;
+        //final boolean scaled = alpha != 1.0f;
 
         int i = start;
         for (; i + LANES <= end; i += LANES) {
-            FloatVector xv = FloatVector.fromArray(S, x, i);
-            if (scaled) xv = xv.mul(alpha);
-            FloatVector.fromArray(S, d, i).lanewise(op, xv).intoArray(d, i);
+            //FloatVector xv = ;
+            //if (scaled) xv = xv.mul(alpha);
+            FloatVector.fromArray(S, d, i)
+                    .lanewise(op, FloatVector.fromArray(S, x, i).mul(alpha))
+                    .intoArray(d, i);
         }
         if (i < end) {
             VectorMask<Float> m  = S.indexInRange(i, end);
             FloatVector       xv = FloatVector.fromArray(S, x, i, m);
-            if (scaled) xv = xv.mul(alpha);
+            //if (scaled) xv = xv.mul(alpha);
             FloatVector.fromArray(S, d, i, m).lanewise(op, xv).intoArray(d, i, m);
         }
     }

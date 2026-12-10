@@ -202,11 +202,6 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
         }
     }
 
-    @Override
-    public void multiply(double[] x, double[] result) {
-        throw new RuntimeException("Unsuported, use vector version instead");
-    }
-
     /**
      * Scalar on purpose. This is a scatter-add, and a SIMD scatter cannot
      * express it: a row's unused slots point at the diagonal, which can also
