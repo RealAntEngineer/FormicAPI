@@ -36,6 +36,17 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     private static final VectorSpecies<Float> S     = FloatVector.SPECIES_PREFERRED;
     private static final int                  LANES = S.length();
 
+    // Element-wise operator codes. The operator is deliberately NOT a VectorOperators.Binary
+    // parameter: lanewise(op, ...) only compiles to real SIMD when op is a compile-time constant,
+    // and a loop kernel that is JIT-compiled on its own (first call runs a whole loop, so it gets
+    // OSR-compiled standalone) sees a non-constant op and falls back to a boxed, allocating,
+    // ~10x slower path. The switch in combine() calls the typed add/sub/mul/div methods instead,
+    // which are always intrinsified.
+    private static final int ADD = 0;
+    private static final int SUB = 1;
+    private static final int MUL = 2;
+    private static final int DIV = 3;
+
     private float[] data;
     private int     size;
 
@@ -80,7 +91,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     /**
      * d[i] = d[i] OP (alpha * x[i]) in dense / scattered / gathered / both-skipped form.
      */
-    private RealVector skippedBinary(VectorOperators.Binary op, float alpha, CpuSimdFloatVector other,
+    private RealVector skippedBinary(int op, float alpha, CpuSimdFloatVector other,
                                      IntegerVector unknowIdx, boolean thisSkip, boolean otherSkip) {
         if (!otherSkip && !thisSkip)
             throw new IllegalArgumentException("When calling a skipping method at least one skip should be true");
@@ -145,7 +156,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
         final float[] d  = data;
         final float[] xd = cpu(x).data;
         final float   fa = (float) a;
-        run(size, (s, e) -> binaryRange(VectorOperators.ADD, fa, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(ADD, fa, d, xd, s, e));
         return this;
     }
 
@@ -153,7 +164,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     public RealVector scale(double a) {
         final float[] d  = data;
         final float   fa = (float) a;
-        run(size, (s, e) -> scalarRange(VectorOperators.MUL, fa, d, s, e));
+        run(size, (s, e) -> scaleRange(fa, d, s, e));
         return this;
     }
 
@@ -165,7 +176,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
 
         final float[] d  = data;
         final float[] xd = vec.data;
-        run(size, (s, e) -> binaryRange(VectorOperators.MUL, 1.0f, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(MUL, 1.0f, d, xd, s, e));
         return this;
     }
 
@@ -173,7 +184,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     public RealVector divide(RealVector x) {
         final float[] d  = data;
         final float[] xd = cpu(x).data;
-        run(size, (s, e) -> binaryRange(VectorOperators.DIV, 1.0f, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(DIV, 1.0f, d, xd, s, e));
         return this;
     }
 
@@ -181,7 +192,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     public RealVector add(double a) {
         final float[] d  = data;
         final float   fa = (float) a;
-        run(size, (s, e) -> scalarRange(VectorOperators.ADD, fa, d, s, e));
+        run(size, (s, e) -> addScalarRange(fa, d, s, e));
         return this;
     }
 
@@ -189,7 +200,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     public RealVector add(RealVector x) {
         final float[] d  = data;
         final float[] xd = cpu(x).data;
-        run(size, (s, e) -> binaryRange(VectorOperators.ADD, 1.0f, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(ADD, 1.0f, d, xd, s, e));
         return this;
     }
 
@@ -197,7 +208,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     public RealVector subtract(RealVector x) {
         final float[] d  = data;
         final float[] xd = cpu(x).data;
-        run(size, (s, e) -> binaryRange(VectorOperators.SUB, 1.0f, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(SUB, 1.0f, d, xd, s, e));
         return this;
     }
 
@@ -207,27 +218,27 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
 
     @Override
     public RealVector skippedAxpy(double alpha, RealVector other, IntegerVector unknowIdx, boolean thisSkip, boolean otherSkip) {
-        return skippedBinary(VectorOperators.ADD, (float) alpha, cpu(other), unknowIdx, thisSkip, otherSkip);
+        return skippedBinary(ADD, (float) alpha, cpu(other), unknowIdx, thisSkip, otherSkip);
     }
 
     @Override
     public RealVector skippedScale(RealVector other, IntegerVector unknowIdx, boolean thisSkip, boolean otherSkip) {
-        return skippedBinary(VectorOperators.MUL, 1.0f, cpu(other), unknowIdx, thisSkip, otherSkip);
+        return skippedBinary(MUL, 1.0f, cpu(other), unknowIdx, thisSkip, otherSkip);
     }
 
     @Override
     public RealVector skippedDivide(RealVector other, IntegerVector unknowIdx, boolean thisSkip, boolean otherSkip) {
-        return skippedBinary(VectorOperators.DIV, 1.0f, cpu(other), unknowIdx, thisSkip, otherSkip);
+        return skippedBinary(DIV, 1.0f, cpu(other), unknowIdx, thisSkip, otherSkip);
     }
 
     @Override
     public RealVector skippedAdd(RealVector x, IntegerVector unknowIdx, boolean thisSkip, boolean otherSkip) {
-        return skippedBinary(VectorOperators.ADD, 1.0f, cpu(x), unknowIdx, thisSkip, otherSkip);
+        return skippedBinary(ADD, 1.0f, cpu(x), unknowIdx, thisSkip, otherSkip);
     }
 
     @Override
     public RealVector skippedSubtract(RealVector x, IntegerVector unknowIdx, boolean thisSkip, boolean otherSkip) {
-        return skippedBinary(VectorOperators.SUB, 1.0f, cpu(x), unknowIdx, thisSkip, otherSkip);
+        return skippedBinary(SUB, 1.0f, cpu(x), unknowIdx, thisSkip, otherSkip);
     }
 
     // ------------------------------------------------------------------
@@ -364,13 +375,26 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
      * check the active lanes.
      */
 
-    /** Scalar twin of a lanewise binary op, for the scalar tails. */
-    private static float sc(VectorOperators.Binary op, float a, float b) {
-        if (op == VectorOperators.ADD) return a + b;
-        if (op == VectorOperators.SUB) return a - b;
-        if (op == VectorOperators.MUL) return a * b;
-        if (op == VectorOperators.DIV) return a / b;
-        throw new UnsupportedOperationException("unsupported op " + op);
+    /** Scalar twin of {@link #combine}, for the scalar tails. */
+    private static float sc(int op, float a, float b) {
+        return switch (op) {
+            case ADD -> a + b;
+            case SUB -> a - b;
+            case MUL -> a * b;
+            case DIV -> a / b;
+            default -> throw new UnsupportedOperationException("unsupported op " + op);
+        };
+    }
+
+    /** {@code d OP x} lane-wise; every branch is a typed (constant-operator) intrinsic. */
+    private static FloatVector combine(int op, FloatVector d, FloatVector x) {
+        return switch (op) {
+            case ADD -> d.add(x);
+            case SUB -> d.sub(x);
+            case MUL -> d.mul(x);
+            case DIV -> d.div(x);
+            default -> throw new UnsupportedOperationException("unsupported op " + op);
+        };
     }
 
     // ------------------------------------------------------------------
@@ -408,35 +432,46 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
      * Covers axpy (ADD, alpha), add (ADD, 1), subtract (SUB, 1),
      * element-wise multiply (MUL, 1) and divide (DIV, 1).
      */
-    private static void binaryRange(VectorOperators.Binary op, float alpha, float[] d, float[] x, int start, int end) {
-        //final boolean scaled = alpha != 1.0f;
+    private static void binaryRange(int op, float alpha, float[] d, float[] x, int start, int end) {
+        final boolean scaled = alpha != 1.0f;
 
         int i = start;
         for (; i + LANES <= end; i += LANES) {
-            //FloatVector xv = ;
-            //if (scaled) xv = xv.mul(alpha);
-            FloatVector.fromArray(S, d, i)
-                    .lanewise(op, FloatVector.fromArray(S, x, i).mul(alpha))
-                    .intoArray(d, i);
+            FloatVector xv = FloatVector.fromArray(S, x, i);
+            if (scaled) xv = xv.mul(alpha);
+            combine(op, FloatVector.fromArray(S, d, i), xv).intoArray(d, i);
         }
         if (i < end) {
             VectorMask<Float> m  = S.indexInRange(i, end);
             FloatVector       xv = FloatVector.fromArray(S, x, i, m);
-            //if (scaled) xv = xv.mul(alpha);
-            FloatVector.fromArray(S, d, i, m).lanewise(op, xv).intoArray(d, i, m);
+            if (scaled) xv = xv.mul(alpha);
+            combine(op, FloatVector.fromArray(S, d, i, m), xv).intoArray(d, i, m);
         }
     }
 
     /**
-     * {@code d[i] = d[i] OP s} over the range (scale by a scalar, add a scalar).
+     * {@code d[i] = d[i] * s} over the range.
      */
-    private static void scalarRange(VectorOperators.Binary op, float s, float[] d, int start, int end) {
+    private static void scaleRange(float s, float[] d, int start, int end) {
         int i = start;
         for (; i + LANES <= end; i += LANES)
-            FloatVector.fromArray(S, d, i).lanewise(op, s).intoArray(d, i);
+            FloatVector.fromArray(S, d, i).mul(s).intoArray(d, i);
         if (i < end) {
             VectorMask<Float> m = S.indexInRange(i, end);
-            FloatVector.fromArray(S, d, i, m).lanewise(op, s).intoArray(d, i, m);
+            FloatVector.fromArray(S, d, i, m).mul(s).intoArray(d, i, m);
+        }
+    }
+
+    /**
+     * {@code d[i] = d[i] + s} over the range.
+     */
+    private static void addScalarRange(float s, float[] d, int start, int end) {
+        int i = start;
+        for (; i + LANES <= end; i += LANES)
+            FloatVector.fromArray(S, d, i).add(s).intoArray(d, i);
+        if (i < end) {
+            VectorMask<Float> m = S.indexInRange(i, end);
+            FloatVector.fromArray(S, d, i, m).add(s).intoArray(d, i, m);
         }
     }
 
@@ -498,13 +533,13 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     /**
      * {@code d[id[i]] = d[id[i]] OP (alpha * x[i])}   (this skipped, other dense)
      */
-    private static void binaryScatter(VectorOperators.Binary op, float alpha, float[] d, int[] id, float[] x, int start, int end) {
+    private static void binaryScatter(int op, float alpha, float[] d, int[] id, float[] x, int start, int end) {
         final boolean scaled = alpha != 1.0f;
         int           i      = start;
         for (; i + LANES <= end; i += LANES) {
             FloatVector xv = FloatVector.fromArray(S, x, i);
             if (scaled) xv = xv.mul(alpha);
-            FloatVector.fromArray(S, d, 0, id, i).lanewise(op, xv).intoArray(d, 0, id, i);
+            combine(op, FloatVector.fromArray(S, d, 0, id, i), xv).intoArray(d, 0, id, i);
         }
         for (; i < end; i++) {
             final float xv = scaled ? x[i] * alpha : x[i];
@@ -515,13 +550,13 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     /**
      * {@code d[i] = d[i] OP (alpha * x[id[i]])}   (this dense, other skipped)
      */
-    private static void binaryGather(VectorOperators.Binary op, float alpha, float[] d, float[] x, int[] id, int start, int end) {
+    private static void binaryGather(int op, float alpha, float[] d, float[] x, int[] id, int start, int end) {
         final boolean scaled = alpha != 1.0f;
         int           i      = start;
         for (; i + LANES <= end; i += LANES) {
             FloatVector xv = FloatVector.fromArray(S, x, 0, id, i);
             if (scaled) xv = xv.mul(alpha);
-            FloatVector.fromArray(S, d, i).lanewise(op, xv).intoArray(d, i);
+            combine(op, FloatVector.fromArray(S, d, i), xv).intoArray(d, i);
         }
         for (; i < end; i++) {
             final float xv = scaled ? x[id[i]] * alpha : x[id[i]];
@@ -532,13 +567,13 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     /**
      * {@code d[id[i]] = d[id[i]] OP (alpha * x[id[i]])}   (both skipped)
      */
-    private static void binaryBoth(VectorOperators.Binary op, float alpha, float[] d, float[] x, int[] id, int start, int end) {
+    private static void binaryBoth(int op, float alpha, float[] d, float[] x, int[] id, int start, int end) {
         final boolean scaled = alpha != 1.0f;
         int           i      = start;
         for (; i + LANES <= end; i += LANES) {
             FloatVector xv = FloatVector.fromArray(S, x, 0, id, i);
             if (scaled) xv = xv.mul(alpha);
-            FloatVector.fromArray(S, d, 0, id, i).lanewise(op, xv).intoArray(d, 0, id, i);
+            combine(op, FloatVector.fromArray(S, d, 0, id, i), xv).intoArray(d, 0, id, i);
         }
         for (; i < end; i++) {
             final float xv = scaled ? x[id[i]] * alpha : x[id[i]];

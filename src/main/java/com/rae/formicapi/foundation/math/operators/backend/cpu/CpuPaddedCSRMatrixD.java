@@ -151,12 +151,12 @@ public class CpuPaddedCSRMatrixD extends CpuExecutable implements MutableMatrix 
 
     @Override
     public void apply(RealVector x, RealVector result) {
-        if (executor == null) throw new RuntimeException("Executor wasn't setup");//TODO maybe default to serial ?
+        //if (executor == null) throw new RuntimeException("Executor wasn't setup");//TODO maybe default to serial ?
         if (x instanceof CpuDoubleVector xCpu && result instanceof CpuDoubleVector resCpu) {
             double[] xArr      = xCpu.array();
             double[] resultArr = resCpu.array();
 
-            if (rows < executor.getParallelThreshold()) {
+            if (executor == null || rows < executor.getParallelThreshold()) {
                 applyRange(0, rows, xArr, resultArr);
                 return;
             }

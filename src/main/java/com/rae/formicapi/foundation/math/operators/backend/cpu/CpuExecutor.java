@@ -617,6 +617,7 @@ public final class CpuExecutor implements AutoCloseable, BackendExecutor {
      *     <li>what turns the per-worker results into this call's final value ({@link #combine})</li>
      * </ul>
      */
+    //TODO make it not generical to avoid allocations
     private abstract class Job<T> {
 
         final int size;

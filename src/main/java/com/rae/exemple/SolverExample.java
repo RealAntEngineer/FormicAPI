@@ -14,6 +14,7 @@ import com.rae.formicapi.foundation.math.operators.vectors.WorkingBuffer;
 import com.rae.formicapi.foundation.math.solvers.BiCGStab;
 import com.rae.formicapi.foundation.math.solvers.ConjugateGradient;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntFunction;
@@ -77,7 +78,7 @@ public final class SolverExample {
 
     public static void main(String[] args) {
         int    n        = args.length > 0 ? Integer.parseInt(args[0]) : 64;
-        int    threads  = args.length > 1 ? Integer.parseInt(args[1]) : 4;
+        int    threads  = args.length > 1 ? Integer.parseInt(args[1]) : 1;
         double relTol   = args.length > 2 ? Double.parseDouble(args[2]) : 1e-4;
         int    maxIter  = args.length > 3 ? Integer.parseInt(args[3]) : 2000;
         int    repeats  = args.length > 4 ? Integer.parseInt(args[4]) : 30;
@@ -96,7 +97,7 @@ public final class SolverExample {
         }
     }
 
-    private static void runProblem(String title, int n, double convection, CpuExecutor executor, String filter,
+    private static void runProblem(String title, int n, double convection, @Nullable CpuExecutor executor, String filter,
                                    double relTol, int maxIter, int repeats, boolean symmetric) {
         System.out.println();
         System.out.println("=== " + title + " ===");
@@ -128,7 +129,7 @@ public final class SolverExample {
         print("BiCGStab", bicg);
     }
 
-    private static List<Backend> createBackends(int rows, CpuExecutor executor, String filter) {
+    private static List<Backend> createBackends(int rows, @Nullable CpuExecutor executor, String filter) {
         List<Backend> list = new ArrayList<>();
 
         if (filter.equals("all") || filter.equals("double")) {
