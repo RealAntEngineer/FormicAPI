@@ -124,6 +124,20 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
         return dotRange(a, b, 0, size);
     }
 
+    /**
+     * Euclidean norm. Dedicated sum-of-squares kernel: each element is loaded once and squared with
+     * an FMA, instead of {@code dot(this, this)} which loads every element twice. Accumulates in
+     * {@code float} lanes (like {@link #dot}), so an overflow is possible if the squares exceed ~3e38.
+     */
+    @Override
+    public double norm() {
+        final float[] d = data;
+
+        if (parallel(size))
+            return Math.sqrt(executor.parallelReduceFloat(size, (s, e) -> sumSquaresRange(d, s, e)));
+        return Math.sqrt(sumSquaresRange(d, 0, size));
+    }
+
     @Override
     public double skippedDot(RealVector other, IntegerVector unknowIdx, boolean thisSkip, boolean otherSkip) {
         if (!otherSkip && !thisSkip)
@@ -400,6 +414,38 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     // ------------------------------------------------------------------
     // Dense kernels
     // ------------------------------------------------------------------
+
+    /**
+     * {@code sum(a[i] * a[i])} over the range. Same shape as {@link #dotRange} (four independent
+     * accumulators, masked tail) but a single load per vector.
+     */
+    private static float sumSquaresRange(float[] a, int start, int end) {
+        FloatVector acc0 = FloatVector.zero(S), acc1 = acc0, acc2 = acc0, acc3 = acc0;
+
+        int i = start;
+        final int step = LANES * 4;
+        for (; i + step <= end; i += step) {
+            FloatVector v0 = FloatVector.fromArray(S, a, i);
+            FloatVector v1 = FloatVector.fromArray(S, a, i + LANES);
+            FloatVector v2 = FloatVector.fromArray(S, a, i + 2 * LANES);
+            FloatVector v3 = FloatVector.fromArray(S, a, i + 3 * LANES);
+            acc0 = v0.fma(v0, acc0);
+            acc1 = v1.fma(v1, acc1);
+            acc2 = v2.fma(v2, acc2);
+            acc3 = v3.fma(v3, acc3);
+        }
+        for (; i + LANES <= end; i += LANES) {
+            FloatVector v = FloatVector.fromArray(S, a, i);
+            acc0 = v.fma(v, acc0);
+        }
+
+        if (i < end) {
+            FloatVector v = FloatVector.fromArray(S, a, i, S.indexInRange(i, end));
+            acc1 = v.fma(v, acc1);
+        }
+
+        return acc0.add(acc1).add(acc2.add(acc3)).reduceLanes(VectorOperators.ADD);
+    }
 
     /**
      * {@code sum(a[i] * b[i])} over the range. Four independent accumulators

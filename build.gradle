@@ -342,6 +342,19 @@ tasks.register('solver', JavaExec) {
     //args((project.findProperty('benchArgs') ?: 'serial 8 128 100 5 20').toString().split(' '))
 }
 
+tasks.register('scaling', JavaExec) {
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    //doFirst { println "bench runs on: " + (javaLauncher.isPresent() ? javaLauncher.get().metadata.installationPath : System.getProperty('java.home')) }
+
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.rae.exemple.ScalingExample'
+    jvmArgs '--add-modules', 'jdk.incubator.vector',
+            '-XX:+UnlockDiagnosticVMOptions', '-XX:+DebugNonSafepoints', '-Xmx3g'
+    //args((project.findProperty('benchArgs') ?: 'serial 8 128 100 5 20').toString().split(' '))
+}
+
 
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.
 idea {
