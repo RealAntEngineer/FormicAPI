@@ -483,14 +483,14 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
 
         int i = start;
         for (; i + LANES <= end; i += LANES) {
-            FloatVector xv = FloatVector.fromArray(S, x, i);
-            if (scaled) xv = xv.mul(alpha);
+            FloatVector xv = FloatVector.fromArray(S, x, i).mul(alpha);
+            //if (scaled) xv = xv.mul(alpha);
             combine(op, FloatVector.fromArray(S, d, i), xv).intoArray(d, i);
         }
         if (i < end) {
             VectorMask<Float> m  = S.indexInRange(i, end);
-            FloatVector       xv = FloatVector.fromArray(S, x, i, m);
-            if (scaled) xv = xv.mul(alpha);
+            FloatVector       xv = FloatVector.fromArray(S, x, i, m).mul(alpha);
+            //if (scaled) xv = xv.mul(alpha);
             combine(op, FloatVector.fromArray(S, d, i, m), xv).intoArray(d, i, m);
         }
     }

@@ -86,7 +86,7 @@ updated API for existing solvers
 added new solver implementations
 improved documentation and tests
 
-# Version 3.2.0
+# Version 3.2.0-dev
 
 improved water model and storage
 fixed matrix resize issues
@@ -95,7 +95,7 @@ improved Vector API with GPU acceleration
 added parallelization improvements
 
 
-# Version 3.4.1
+# Version 3.4.1-dev
 
 added Vulkan support
 expanded Vulkan test coverage
@@ -104,4 +104,7 @@ improved byte default operations
 added additional 32-bit floating-point variants
 improved documentation and Javadoc
 
-# Version 3.4.2
+# Version 3.4.2-dev
+
+added partial SIMD support
+added some
