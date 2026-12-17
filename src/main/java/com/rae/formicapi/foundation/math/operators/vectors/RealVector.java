@@ -32,6 +32,7 @@ package com.rae.formicapi.foundation.math.operators.vectors;
  */
 public interface RealVector extends Vector {
 
+    //TODO harmonize documentation
     /** Euclidean norm: {@code sqrt(this . this)}. */
     default double norm() {
         return Math.sqrt(dot(this));
@@ -64,7 +65,7 @@ public interface RealVector extends Vector {
     RealVector axpy(double a, RealVector x);
 
     /**
-     * Reduced-space AXPY.
+     * Reduced-space AXPY. unknownIdx is supposed to have sorted unique indexes, undefined result otherwise
      *
      * @return {@code this}, for chaining
      * @see RealVector class-level docs on skipped/scattered operations

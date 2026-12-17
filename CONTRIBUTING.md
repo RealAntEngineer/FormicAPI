@@ -11,14 +11,15 @@ By participating, you agree to abide by our CLA.
 - [Getting Started](#getting-started)
 - [Development Workflow](#development-workflow)
 - [Version Support](#version-support)
+- [Branch Structure](#branch-structure)
 - [Coding Guidelines](#coding-guidelines)
+- [LLM and code generation policy](#llm-and-code-generation-policy)
 - [Testing](#testing)
 - [Commit Messages](#commit-messages)
 - [Submitting a Pull Request](#submitting-a-pull-request)
 - [Reporting Bugs](#reporting-bugs)
 - [Requesting Features](#requesting-features)
 - [Security Issues](#security-issues)
-- [License](#license)
 
 ## Ways to Contribute
 
@@ -218,4 +219,4 @@ A maintainer will review your PR as soon as possible. Please be responsive to fe
 Please [open an issue](https://github.com/RealAntEngineer/)
 
 ---
-Generated with the help of Claude Sonnet 5.5
+Create with the help of Claude Sonnet 5.5
