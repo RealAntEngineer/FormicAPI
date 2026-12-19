@@ -109,7 +109,7 @@ neoForge {
     }
 }
 
-jarJar.enable()
+
 
 tasks.withType(Test).configureEach {
     maxHeapSize = "4g"
@@ -205,12 +205,6 @@ dependencies {
 
 }
 
-tasks.register('coreJar', Jar) {
-    dependsOn tasks.named('classes')
-    archiveClassifier = 'core'
-    from(sourceSets.main.output)
-    include 'com/rae/formicapi/foundation/**'//it's a typo, I know. But until the 3.X version it stays that way for legacy
-}
 
 // This block of code expands all declared replace properties in the specified resource targets.
 // A missing property will result in an error. Properties are expanded using ${} Groovy notation.
@@ -243,11 +237,6 @@ java {
     withJavadocJar()
 }
 
-javadoc {
-    options.encoding = 'UTF-8'
-    options.charSet = 'UTF-8'
-    options.docEncoding = 'UTF-8'
-}
 
 // Example for how to get properties into the manifest for reading at runtime.
 sourceSets.main.resources.srcDir generateModMetadata
@@ -258,6 +247,8 @@ tasks.test {
     useJUnitPlatform()
     //debug = false;
 }
+
+
 
 jmh {
     iterations = 10          // Measurement iterations (was BENCH_REPS)
@@ -304,11 +295,33 @@ tasks.register("jmhPerBenchmark") {
     }
 }*/
 
+// artifacts need to be
+tasks.register('slimJar', Jar) {
+    archiveClassifier = 'slim'
+    from sourceSets.main.output
+}
 
-// However if you are in a multi-project build, dev time needs unobfed jar files, so you can delay the obfuscation until publishing by doing:
-// tasks.named('publish').configure {
-//     dependsOn 'reobfJar'
-// }
+tasks.named('jar', Jar) {
+    archiveClassifier = 'all'
+}
+
+tasks.register('coreJar', Jar) {
+    dependsOn tasks.named('classes')
+    archiveClassifier = 'core'
+    from(sourceSets.main.output)
+    include 'com/rae/formicapi/foundation/**'
+}
+
+
+tasks.withType(Javadoc).configureEach {
+    options.addStringOption('-add-modules', 'jdk.incubator.vector')
+}
+
+javadoc {
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.docEncoding = 'UTF-8'
+}
 
 publishing {
     publications {
@@ -316,6 +329,9 @@ publishing {
             artifactId = "FormicAPI" // no spaces or invalid chars
 
             from components.java
+
+            artifact(tasks.named('slimJar'))
+
         }
     }
 }

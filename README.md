@@ -97,7 +97,7 @@ dependencies {
 
 - JDK 21
 - `core`: no Minecraft required
-- Full library: Minecraft versions 1.20.1 forge or 1.21.1 neoforge depending or your target version (see [Branch Structure](CONTRIBUTING.md#branch-structure))
+- Full library: Minecraft versions 1.20.1 forge or 1.21.1 neoforge depending on your target version (see [Branch Structure](CONTRIBUTING.md#branch-structure))
 
 ## Contributing
 
@@ -105,10 +105,10 @@ Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first,
 
 ## License
 
-<MIT>. See [LICENSE](LICENSE).
+<MIT>. See [LICENSE](LICENSE.txt).
 ## Reporting Bugs
 
-Please [open an issue](https://github.com/RealAntEngineer/)
+Please [open an issue](https://github.com/RealAntEngineer/FormicAPI/issues)
 
 ---
 Created with the help of Claude Sonnet 5.5
