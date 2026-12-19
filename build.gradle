@@ -1,4 +1,3 @@
-import org.gradle.internal.jvm.Jvm
 
 plugins {
     id 'idea'
@@ -8,6 +7,7 @@ plugins {
     id 'me.champeau.jmh' version '0.7.2'
 
 }
+//TODO separate the core into it's own sources so we can assert that there is minimal dependencies there.
 
 version = minecraft_version + "-" + mod_version
 group = mod_group_id
