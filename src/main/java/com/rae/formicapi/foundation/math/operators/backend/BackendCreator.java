@@ -4,6 +4,7 @@ import com.rae.formicapi.foundation.math.operators.backend.cpu.*;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuDoubleVector;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuExecutor;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuFloatVector;
+import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuIntegerVector;
 import com.rae.formicapi.foundation.math.operators.vectors.RealVector;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.injection.invoke.arg.ArgumentCountException;
@@ -127,7 +128,7 @@ public final class BackendCreator implements AutoCloseable {
 
     // ----------------------------------------------------------------- vectors
 
-    public RealVector createVector(int size, boolean isDouble) {
+    public RealVector createRealVector(int size, boolean isDouble) {
         return switch (type) {
             case CPU_SERIAL, CPU_MULTITHREADED -> cpu(
                     isDouble ? new CpuDoubleVector(size) : new CpuFloatVector(size));
@@ -139,12 +140,23 @@ public final class BackendCreator implements AutoCloseable {
         };
     }
 
+    public RealVector createIntVector(int size) {
+        return switch (type) {
+            case CPU_SERIAL, CPU_MULTITHREADED -> cpu(new CpuIntegerVector(size));
+            case CPU_MULTITHREADED_SIMD -> cpu(new CpuIntegerVector(size));
+            case GPU_OPENCL, GPU_VULKAN -> {
+                GpuExecutor gpu = (GpuExecutor) executor;
+                yield new GpuIntegerVector(gpu, size);
+            }
+        };
+    }
+
     public RealVector createDoubleVector(int size) {
-        return createVector(size, true);
+        return createRealVector(size, true);
     }
 
     public RealVector createFloatVector(int size) {
-        return createVector(size, false);
+        return createRealVector(size, false);
     }
 
     /** Serial gets a {@code null} executor; multithreaded variants get the shared one. */
