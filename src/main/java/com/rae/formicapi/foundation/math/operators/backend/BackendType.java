@@ -1,4 +1,4 @@
-package com.rae.formicapi.foundation.math.operators.backend.test1;
+package com.rae.formicapi.foundation.math.operators.backend;
 
 import org.jetbrains.annotations.Nullable;
 
