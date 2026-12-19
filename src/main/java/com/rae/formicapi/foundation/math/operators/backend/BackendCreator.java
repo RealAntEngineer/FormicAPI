@@ -1,12 +1,14 @@
 package com.rae.formicapi.foundation.math.operators.backend;
 
 import com.rae.formicapi.foundation.math.operators.backend.cpu.*;
+import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuBooleanVector;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuDoubleVector;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuExecutor;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuFloatVector;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuIntegerVector;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.opencl.OpenCLGpuExecutor;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.vulkan.VulkanGpuExecutor;
+import com.rae.formicapi.foundation.math.operators.vectors.BooleanVector;
 import com.rae.formicapi.foundation.math.operators.vectors.IntegerVector;
 import com.rae.formicapi.foundation.math.operators.vectors.RealVector;
 import org.jetbrains.annotations.Nullable;
@@ -17,18 +19,25 @@ import java.lang.reflect.InvocationTargetException;
 /**
  * Stateless factories for backend executors and vectors. This class holds no
  * executor: {@link #createExecutor} hands one to the caller, who owns it
- * (shares it, closes it) and passes it back into {@link #createRealVector}.
+ * (shares it, closes it) and passes it back into the {@code create*Vector}
+ * methods.
  *
- * <p><b>Optional modules.</b> This class must stay loadable when LWJGL,
- * the Vector API, etc. are absent. Therefore:
- * <ul>
- *   <li>GPU executors are created reflectively by name (never imported);</li>
- *   <li>SIMD classes are touched only inside {@link SimdVectors}, a nested
- *       holder that the JVM loads lazily, after the availability check;</li>
- *   <li>{@code Gpu*Vector} only depend on the neutral {@link GpuExecutor}
- *       interface, so no cast to a concrete executor is needed.</li>
- * </ul>
- * Never import {@code OpenCLGpuExecutor}/{@code VulkanGpuExecutor} here.
+ * <p><b>Null backend type.</b> A {@code null} {@link BackendType} means "no
+ * backend chosen": {@link #createExecutor} returns {@code null}, and every
+ * {@code create*Vector} method returns a plain CPU vector that was never given
+ * an executor (same behaviour as {@link BackendType#CPU_SERIAL}). In that case
+ * the {@code executor} argument is ignored and may be {@code null}.
+ *
+ * <p><b>Optional modules.</b> The imports of optional classes are compile-time
+ * only. At runtime this class must stay loadable when LWJGL, the Vector API,
+ * etc. are absent, so every use of an optional class that needs them is
+ * isolated in a nested holder ({@link SimdVectors}, {@link OpenClVectors},
+ * {@link VulkanVectors}), which the JVM loads only when its case runs, after
+ * the availability check. GPU executors themselves are created reflectively
+ * by name.
+ *
+ * <p>The {@code switch} cases are intentionally spelled out per backend, even
+ * where they are identical, so each backend can diverge on its own.
  */
 public final class BackendCreator {
 
@@ -41,13 +50,14 @@ public final class BackendCreator {
      * Creates a new executor. Each call is expensive (threads, GPU context),
      * so create it once and share it.
      *
+     * @param type the backend, or {@code null} for none (returns {@code null}, like serial)
      * @param args CPU multithreaded backends only, positional:
      *             {@code args[0]} threads (required, at least 1),
      *             {@code args[1]} parallel threshold (optional, executor default if absent),
      *             {@code args[2]} calibrate, {@code "true"}/{@code "false"} (optional, default false;
      *             when true the measured threshold replaces {@code args[1]}).
      *             Ignored by serial and GPU backends.
-     * @return the executor, or {@code null} for {@link BackendType#CPU_SERIAL}
+     * @return the executor, or {@code null} if {@code type} is {@code null} or {@link BackendType#CPU_SERIAL}
      * @throws BackendUnavailableException if a needed module/native is missing
      * @throws ArgumentCountException      if a CPU backend gets no thread count
      * @throws IllegalArgumentException    if an argument cannot be parsed or is out of range
@@ -122,11 +132,13 @@ public final class BackendCreator {
     /**
      * Creates a vector of the given backend, bound to {@code executor}.
      *
+     * @param type     the backend, or {@code null} for a plain CPU vector with no executor
      * @param executor the one returned by {@link #createExecutor} for the same
-     *                 {@code type}; ignored (maybe {@code null}) for {@link BackendType#CPU_SERIAL}
+     *                 {@code type}; ignored (may be {@code null}) when {@code type} is
+     *                 {@code null} or {@link BackendType#CPU_SERIAL}
      * @throws IllegalArgumentException if the executor is missing or of the wrong kind for the type
      */
-    public static RealVector createRealVector(int size, boolean isDouble,@Nullable BackendType type,
+    public static RealVector createRealVector(int size, boolean isDouble, @Nullable BackendType type,
                                               @Nullable BackendExecutor executor) {
         if (type == null)
             return isDouble ? new CpuDoubleVector(size) : new CpuFloatVector(size);
@@ -156,8 +168,9 @@ public final class BackendCreator {
         };
     }
 
-    public IntegerVector createIntVector(int size, @Nullable BackendType type,
-                                         @Nullable BackendExecutor executor) {
+    /** Same contract as {@link #createRealVector}; a {@code null} type gives a plain CPU vector. */
+    public static IntegerVector createIntVector(int size, @Nullable BackendType type,
+                                                @Nullable BackendExecutor executor) {
 
         if (type == null)
             return new CpuIntegerVector(size);
@@ -171,7 +184,7 @@ public final class BackendCreator {
                 yield (IntegerVector) vect;
 
             }
-            case  CPU_MULTITHREADED -> {
+            case CPU_MULTITHREADED -> {
                 CpuExecutable vect = new CpuIntegerVector(size);
                 vect.setExecutor(cpuExecutor(type, executor));
                 yield (IntegerVector) vect;
@@ -183,9 +196,39 @@ public final class BackendCreator {
                 yield (IntegerVector) vect;
             }
             case GPU_OPENCL, GPU_VULKAN -> {
-                GpuExecutor gpu = (GpuExecutor) executor;
+                GpuExecutor gpu = gpuExecutor(type, executor);
                 yield new GpuIntegerVector(gpu, size);
             }
+        };
+    }
+
+    /** Same contract as {@link #createRealVector}; a {@code null} type gives a plain CPU vector. */
+    public static BooleanVector createBooleanVector(int size, @Nullable BackendType type,
+                                                    @Nullable BackendExecutor executor) {
+
+        if (type == null)
+            return new CpuBooleanVector(size);
+
+        type.requireAvailable();
+
+        return switch (type) {
+            case CPU_SERIAL -> {
+                CpuExecutable vect = new CpuBooleanVector(size);
+                vect.setExecutor(null);
+                yield (BooleanVector) vect;
+            }
+            case CPU_MULTITHREADED -> {
+                CpuExecutable vect = new CpuBooleanVector(size);
+                vect.setExecutor(cpuExecutor(type, executor));
+                yield (BooleanVector) vect;
+            }
+            case CPU_MULTITHREADED_SIMD -> {
+                CpuExecutable vect = new CpuBooleanVector(size);
+                vect.setExecutor(cpuExecutor(type, executor));
+                yield (BooleanVector) vect;
+            }
+            case GPU_OPENCL -> new GpuBooleanVector(gpuExecutor(type, executor), size);
+            case GPU_VULKAN -> new GpuBooleanVector(gpuExecutor(type, executor), size);
         };
     }
 
@@ -193,6 +236,12 @@ public final class BackendCreator {
         if (!(executor instanceof CpuExecutor cpu))
             throw new IllegalArgumentException(type + " needs a CpuExecutor, got " + executor);
         return cpu;
+    }
+
+    private static GpuExecutor gpuExecutor(BackendType type, @Nullable BackendExecutor executor) {
+        if (!(executor instanceof GpuExecutor gpu))
+            throw new IllegalArgumentException(type + " needs a GpuExecutor, got " + executor);
+        return gpu;
     }
 
     /** Lazy holder: only loaded (and so only links jdk.incubator.vector) when SIMD is used. */
