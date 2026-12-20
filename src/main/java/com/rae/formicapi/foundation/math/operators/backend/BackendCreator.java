@@ -8,6 +8,9 @@ import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuFloatVector;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuIntegerVector;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.opencl.OpenCLGpuExecutor;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.vulkan.VulkanGpuExecutor;
+import com.rae.formicapi.foundation.math.operators.linear.MutableMatrix;
+import com.rae.formicapi.foundation.math.operators.linear.PaddedCSRMatrixD;
+import com.rae.formicapi.foundation.math.operators.linear.PaddedCSRMatrixF;
 import com.rae.formicapi.foundation.math.operators.vectors.BooleanVector;
 import com.rae.formicapi.foundation.math.operators.vectors.IntegerVector;
 import com.rae.formicapi.foundation.math.operators.vectors.RealVector;
@@ -25,7 +28,7 @@ import java.lang.reflect.InvocationTargetException;
  * <p><b>Null backend type.</b> A {@code null} {@link BackendType} means "no
  * backend chosen": {@link #createExecutor} returns {@code null}, and every
  * {@code create*Vector} method returns a plain CPU vector that was never given
- * an executor (same behaviour as {@link BackendType#CPU_SERIAL}). In that case
+ * an executor (same behavior as {@link BackendType#CPU_SERIAL}). In that case
  * the {@code executor} argument is ignored and may be {@code null}.
  *
  * <p><b>Optional modules.</b> The imports of optional classes are compile-time
@@ -35,9 +38,6 @@ import java.lang.reflect.InvocationTargetException;
  * {@link VulkanVectors}), which the JVM loads only when its case runs, after
  * the availability check. GPU executors themselves are created reflectively
  * by name.
- *
- * <p>The {@code switch} cases are intentionally spelled out per backend, even
- * where they are identical, so each backend can diverge on its own.
  */
 public final class BackendCreator {
 
@@ -169,6 +169,38 @@ public final class BackendCreator {
     }
 
     /** Same contract as {@link #createRealVector}; a {@code null} type gives a plain CPU vector. */
+    public static MutableMatrix createMatrix(int row, int cols, int nnz, boolean isDouble, @Nullable BackendType type,
+                                             @Nullable BackendExecutor executor) {
+
+        if (type == null)
+            return isDouble ? new PaddedCSRMatrixD(row, cols, nnz) : new PaddedCSRMatrixF(row, cols, nnz);
+
+        type.requireAvailable();
+
+        return (MutableMatrix) switch (type) {
+            case CPU_SERIAL -> {
+                CpuExecutable vect = isDouble ? new CpuPaddedCSRMatrixD(row, cols, nnz) : new CpuPaddedCSRMatrixF(row, cols, nnz);
+                vect.setExecutor(null);
+                yield vect;
+            }
+            case CPU_MULTITHREADED -> {
+                CpuExecutable vect = isDouble ? new CpuPaddedCSRMatrixD(row, cols, nnz) : new CpuPaddedCSRMatrixF(row, cols, nnz);
+                vect.setExecutor(cpuExecutor(type, executor));
+                yield vect;
+            }
+            case CPU_MULTITHREADED_SIMD -> {
+                CpuExecutable vect = isDouble ? new CpuSimdPaddedCSRMatrixD(row, cols, nnz) : new CpuSimdPaddedCSRMatrixF(row, cols, nnz);
+                vect.setExecutor(cpuExecutor(type, executor));
+                yield vect;
+            }
+            //can actually be directly sent to the gpu, it just means that the type is ignored if there is a missmatch.
+            // just need to check if there is a
+            case GPU_OPENCL -> OpenClVectors.create(size, isDouble, executor);
+            case GPU_VULKAN -> VulkanVectors.create(size, isDouble, executor);
+        };
+    }
+
+    /** Same contract as {@link #createRealVector}; a {@code null} type gives a plain CPU vector. */
     public static IntegerVector createIntVector(int size, @Nullable BackendType type,
                                                 @Nullable BackendExecutor executor) {
 
@@ -251,7 +283,7 @@ public final class BackendCreator {
         }
     }
 
-    /** Lazy holder: only loaded (and so only links LWJGL OpenCL) when GPU_OPENCL is used. */
+    /** Lazy holder: only loaded (and so only links jocl OpenCL) when GPU_OPENCL is used. */
     private static final class OpenClVectors {
         static RealVector create(int size, boolean isDouble, @Nullable BackendExecutor executor) {
             if (!(executor instanceof OpenCLGpuExecutor cl))

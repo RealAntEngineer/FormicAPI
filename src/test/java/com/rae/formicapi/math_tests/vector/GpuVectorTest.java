@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@code CpuDoubleVector} against a plain array.
  */
 class GpuVectorTest extends GpuTestSupport {
+    //TODO make that onto the gpu tests
 
     // ---------------------------------------------------------------- GpuDoubleVector
 

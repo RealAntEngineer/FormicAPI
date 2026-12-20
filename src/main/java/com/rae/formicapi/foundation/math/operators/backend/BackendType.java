@@ -20,7 +20,7 @@ public enum BackendType {
     CPU_MULTITHREADED_SIMD(false, null, "jdk.incubator.vector.Vector"),
     GPU_OPENCL(true,
             "com.rae.formicapi.foundation.math.operators.backend.gpu.opencl.OpenCLGpuExecutor",
-            "org.lwjgl.opencl.CL"),
+            "org.jocl.CL"),
     GPU_VULKAN(true,
             "com.rae.formicapi.foundation.math.operators.backend.gpu.vulkan.VulkanGpuExecutor",
             "org.lwjgl.vulkan.VK");
@@ -76,15 +76,5 @@ public enum BackendType {
 
     void requireAvailable() {
         if (!isAvailable()) throw new BackendUnavailableException(this);
-    }
-
-    /**
-     * First available backend in the given order, or {@link #CPU_SERIAL}
-     * (always available) if none is. E.g. {@code firstAvailable(GPU_VULKAN, GPU_OPENCL, CPU_MULTITHREADED_SIMD)}.
-     */
-    public static BackendType firstAvailable(BackendType... preference) {
-        for (BackendType t : preference)
-            if (t.isAvailable()) return t;
-        return CPU_SERIAL;
     }
 }

@@ -105,7 +105,7 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
         if (value == 0.0) return;
 
         int idx = findIndex(row, col);
-        values[idx] += value;
+        values[idx] += (float) value;
     }
 
     @Override
@@ -232,9 +232,9 @@ public class CpuSimdPaddedCSRMatrixF extends CpuExecutable implements MutableMat
     private void transposeApplyRange(int start, int end, float[] xArr, float[] resultArr) {
         for (int r = start; r < end; r++) {
             int    base = rowBase(r);
-            double xr   = xArr[r];
+            float xr   = xArr[r];
             for (int i = 0; i < nnzPerRow; i++) {
-                resultArr[colIndex[base + i * LANES]] += (float) (values[base + i * LANES] * xr);
+                resultArr[colIndex[base + i * LANES]] += (values[base + i * LANES] * xr);
             }
         }
     }

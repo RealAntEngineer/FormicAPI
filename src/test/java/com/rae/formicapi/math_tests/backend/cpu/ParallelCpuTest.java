@@ -171,6 +171,7 @@ public class ParallelCpuTest {
         return new WorkingBuffer[]{ mBuffer, nBuffer };
     }
 
+    //TODO make it a real unit test not a benchmark
     @Test
     void leastSquareParallelMatchesSerial() {
 
