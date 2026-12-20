@@ -1,11 +1,7 @@
 package com.rae.formicapi.foundation.math.operators.backend;
 
 import com.rae.formicapi.foundation.math.operators.backend.cpu.*;
-import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuBooleanVector;
-import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuDoubleVector;
-import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuExecutor;
-import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuFloatVector;
-import com.rae.formicapi.foundation.math.operators.backend.gpu.GpuIntegerVector;
+import com.rae.formicapi.foundation.math.operators.backend.gpu.*;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.opencl.OpenCLGpuExecutor;
 import com.rae.formicapi.foundation.math.operators.backend.gpu.vulkan.VulkanGpuExecutor;
 import com.rae.formicapi.foundation.math.operators.linear.MutableMatrix;
@@ -127,6 +123,41 @@ public final class BackendCreator {
         }
     }
 
+//TODO doc
+    public static MutableMatrix createMatrix(int row, int cols, int nnz, boolean isDouble, @Nullable BackendType type,
+                                             @Nullable BackendExecutor executor) {
+
+        if (type == null)
+            return isDouble ? new PaddedCSRMatrixD(row, cols, nnz) : new PaddedCSRMatrixF(row, cols, nnz);
+
+        type.requireAvailable();
+
+        return (MutableMatrix) switch (type) {
+            case CPU_SERIAL -> {
+                CpuExecutable matrix = isDouble ? new CpuPaddedCSRMatrixD(row, cols, nnz) : new CpuPaddedCSRMatrixF(row, cols, nnz);
+                matrix.setExecutor(null);
+                yield matrix;
+            }
+            case CPU_MULTITHREADED -> {
+                CpuExecutable matrix = isDouble ? new CpuPaddedCSRMatrixD(row, cols, nnz) : new CpuPaddedCSRMatrixF(row, cols, nnz);
+                matrix.setExecutor(cpuExecutor(type, executor));
+                yield matrix;
+            }
+            case CPU_MULTITHREADED_SIMD -> {
+                CpuExecutable matrix = isDouble ? new CpuSimdPaddedCSRMatrixD(row, cols, nnz) : new CpuSimdPaddedCSRMatrixF(row, cols, nnz);
+                matrix.setExecutor(cpuExecutor(type, executor));
+                yield matrix;
+            }
+            //can actually be directly sent to the gpu, it just means that the type is ignored if there is a missmatch.
+            // just need to check if there is a
+            case GPU_OPENCL, GPU_VULKAN -> {
+                GpuExecutable matrix = isDouble ? new GpuPaddedCSRMatrixD(row, cols, nnz) : new GpuPaddedCSRMatrixF(row, cols, nnz);
+                matrix.setExecutor(gpuExecutor(type, executor));
+                yield matrix;
+            }
+        };
+    }
+
     // ----------------------------------------------------------------- vectors
 
     /**
@@ -168,37 +199,6 @@ public final class BackendCreator {
         };
     }
 
-    /** Same contract as {@link #createRealVector}; a {@code null} type gives a plain CPU vector. */
-    public static MutableMatrix createMatrix(int row, int cols, int nnz, boolean isDouble, @Nullable BackendType type,
-                                             @Nullable BackendExecutor executor) {
-
-        if (type == null)
-            return isDouble ? new PaddedCSRMatrixD(row, cols, nnz) : new PaddedCSRMatrixF(row, cols, nnz);
-
-        type.requireAvailable();
-
-        return (MutableMatrix) switch (type) {
-            case CPU_SERIAL -> {
-                CpuExecutable vect = isDouble ? new CpuPaddedCSRMatrixD(row, cols, nnz) : new CpuPaddedCSRMatrixF(row, cols, nnz);
-                vect.setExecutor(null);
-                yield vect;
-            }
-            case CPU_MULTITHREADED -> {
-                CpuExecutable vect = isDouble ? new CpuPaddedCSRMatrixD(row, cols, nnz) : new CpuPaddedCSRMatrixF(row, cols, nnz);
-                vect.setExecutor(cpuExecutor(type, executor));
-                yield vect;
-            }
-            case CPU_MULTITHREADED_SIMD -> {
-                CpuExecutable vect = isDouble ? new CpuSimdPaddedCSRMatrixD(row, cols, nnz) : new CpuSimdPaddedCSRMatrixF(row, cols, nnz);
-                vect.setExecutor(cpuExecutor(type, executor));
-                yield vect;
-            }
-            //can actually be directly sent to the gpu, it just means that the type is ignored if there is a missmatch.
-            // just need to check if there is a
-            case GPU_OPENCL -> OpenClVectors.create(size, isDouble, executor);
-            case GPU_VULKAN -> VulkanVectors.create(size, isDouble, executor);
-        };
-    }
 
     /** Same contract as {@link #createRealVector}; a {@code null} type gives a plain CPU vector. */
     public static IntegerVector createIntVector(int size, @Nullable BackendType type,
