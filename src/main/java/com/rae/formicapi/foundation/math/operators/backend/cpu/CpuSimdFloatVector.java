@@ -170,7 +170,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
         final float[] d  = data;
         final float[] xd = cpu(x).data;
         final float   fa = (float) a;
-        run(size, (s, e) -> binaryRange(ADD, fa, d, xd, s, e));
+        run(size, (s, e) -> axpyRange(fa, d, xd, s, e));
         return this;
     }
 
@@ -190,7 +190,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
 
         final float[] d  = data;
         final float[] xd = vec.data;
-        run(size, (s, e) -> binaryRange(MUL, 1.0f, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(MUL, d, xd, s, e));
         return this;
     }
 
@@ -198,7 +198,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     public RealVector divide(RealVector x) {
         final float[] d  = data;
         final float[] xd = cpu(x).data;
-        run(size, (s, e) -> binaryRange(DIV, 1.0f, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(DIV, d, xd, s, e));
         return this;
     }
 
@@ -214,7 +214,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     public RealVector add(RealVector x) {
         final float[] d  = data;
         final float[] xd = cpu(x).data;
-        run(size, (s, e) -> binaryRange(ADD, 1.0f, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(ADD, d, xd, s, e));
         return this;
     }
 
@@ -222,7 +222,7 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     public RealVector subtract(RealVector x) {
         final float[] d  = data;
         final float[] xd = cpu(x).data;
-        run(size, (s, e) -> binaryRange(SUB, 1.0f, d, xd, s, e));
+        run(size, (s, e) -> binaryRange(SUB, d, xd, s, e));
         return this;
     }
 
@@ -474,24 +474,33 @@ public final class CpuSimdFloatVector extends CpuExecutable implements RealVecto
     }
 
     /**
-     * {@code d[i] = d[i] OP (alpha * x[i])} over the range.
-     * Covers axpy (ADD, alpha), add (ADD, 1), subtract (SUB, 1),
-     * element-wise multiply (MUL, 1) and divide (DIV, 1).
+     * {@code d[i] += a * x[i]} over the range. Its own kernel, apart from {@link #binaryRange}: always multiplies
+     * (a is never 1 in practice) and has no operator switch, so the other element-wise ops don't pay for a
+     * multiply they don't need and axpy's compiled code is never shared with, or polluted by, them.
+     * Separate mul and add (no FMA), so it matches the scalar loop bit for bit.
      */
-    private static void binaryRange(int op, float alpha, float[] d, float[] x, int start, int end) {
-        final boolean scaled = alpha != 1.0f;
-
+    private static void axpyRange(float a, float[] d, float[] x, int start, int end) {
         int i = start;
-        for (; i + LANES <= end; i += LANES) {
-            FloatVector xv = FloatVector.fromArray(S, x, i).mul(alpha);
-            //if (scaled) xv = xv.mul(alpha);
-            combine(op, FloatVector.fromArray(S, d, i), xv).intoArray(d, i);
-        }
+        for (; i + LANES <= end; i += LANES)
+            FloatVector.fromArray(S, d, i).add(FloatVector.fromArray(S, x, i).mul(a)).intoArray(d, i);
         if (i < end) {
-            VectorMask<Float> m  = S.indexInRange(i, end);
-            FloatVector       xv = FloatVector.fromArray(S, x, i, m).mul(alpha);
-            //if (scaled) xv = xv.mul(alpha);
-            combine(op, FloatVector.fromArray(S, d, i, m), xv).intoArray(d, i, m);
+            VectorMask<Float> m = S.indexInRange(i, end);
+            FloatVector.fromArray(S, d, i, m).add(FloatVector.fromArray(S, x, i, m).mul(a)).intoArray(d, i, m);
+        }
+    }
+
+    /**
+     * {@code d[i] = d[i] OP x[i]} over the range.
+     * Covers add (ADD), subtract (SUB), element-wise multiply (MUL) and divide (DIV).
+     * (axpy has its own kernel, {@link #axpyRange}.)
+     */
+    private static void binaryRange(int op, float[] d, float[] x, int start, int end) {
+        int i = start;
+        for (; i + LANES <= end; i += LANES)
+            combine(op, FloatVector.fromArray(S, d, i), FloatVector.fromArray(S, x, i)).intoArray(d, i);
+        if (i < end) {
+            VectorMask<Float> m = S.indexInRange(i, end);
+            combine(op, FloatVector.fromArray(S, d, i, m), FloatVector.fromArray(S, x, i, m)).intoArray(d, i, m);
         }
     }
 
