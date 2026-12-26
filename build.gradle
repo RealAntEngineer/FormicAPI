@@ -201,7 +201,7 @@ dependencies {
         }
     }
 
-    jarJar(implementation "org.jocl:jocl:${jocl_version}")
+    implementation "org.jocl:jocl:${jocl_version}"
 
 }
 

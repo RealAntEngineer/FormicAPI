@@ -63,6 +63,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
-          files: build/libs/*.jar
+          files: build/libs/*.jar #I'm not sure if that is correct since it's missing the pom (only created in publish maven)
           replace_artifacts: true
           generate_release_notes: true

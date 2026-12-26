@@ -53,7 +53,7 @@ public interface Matrix extends DifferentiableOperator {
      */
     @Deprecated
     default void multiply(double[] x, double[] result) {
-        throw new RuntimeException("Unsuported, use vector version instead");
+        throw new RuntimeException("Unsupported, use vector version instead");
     };
 
     @Override
@@ -122,4 +122,7 @@ public interface Matrix extends DifferentiableOperator {
     double get(int r, int c);
 
     RealVector getValues(IntegerVector r, IntegerVector c);
+
+
+    //TODO invert and decomposition LU or pseudo inverse so you can have a better conditioning.
 }
