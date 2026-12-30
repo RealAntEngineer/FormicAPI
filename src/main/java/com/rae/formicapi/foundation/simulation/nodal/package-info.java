@@ -1,3 +1,8 @@
+//TODO nodal is a bad name
+//TODO use the new backend for solving
+//TODO some system are highly non linear like for a thermal cycle with a working fluid (phase changes)
+//  but the current system is only linear.
+
 /**
  * Nodal network simulation engine supporting multiple physical domains.
  *

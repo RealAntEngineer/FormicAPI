@@ -2,9 +2,11 @@ package com.rae.formicapi.foundation.simulation.new_material;
 
 /** Broad classes of chemical environment a material can be exposed to. */
 public enum ChemicalFamily {
-    WATER("Liquid water"),
+    //this is meant to be a used to know how a surface react. Don't use it yet it's incubating
+    //TODO I don't like it
+    WATER("Liquid water"),//Water and steam are the same family
     STEAM("Steam / water vapor"),
-    SALT_SOLUTION("Salt solutions, brines"),
+    SALT_SOLUTION("Salt solutions, brines"),//salts can be of multiple type so that doesn't help
     NON_OXIDIZING_ACID("Non-oxidizing acids (HCl, dilute H2SO4, acetic...)"),
     OXIDIZING_ACID("Oxidizing acids (HNO3, conc. H2SO4...)"),
     BASE("Alkalis (NaOH, KOH, ammonia...)"),

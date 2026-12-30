@@ -1,5 +1,8 @@
 package com.rae.formicapi.foundation.simulation.new_material;
 
+/**
+ * Property that any material should have at least.
+ */
 public enum GeneralProperty implements MaterialProperty {
     DENSITY("Density", "kg/m³");
 

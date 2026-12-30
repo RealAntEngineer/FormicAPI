@@ -2,6 +2,8 @@ package com.rae.formicapi.foundation.simulation.new_material;
 
 /** Qualitative chemical resistance rating, ordered from best to worst. */
 public enum ChemicalResistance {
+
+    //Don't use it yet it's incubating
     EXCELLENT(3, "No effect"),
     GOOD(2, "Minor effect"),
     FAIR(1, "Moderate effect, limited use"),

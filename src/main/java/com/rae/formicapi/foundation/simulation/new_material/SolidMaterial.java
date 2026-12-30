@@ -75,6 +75,7 @@ public enum SolidMaterial implements Material {
         return properties.get(property);
     }
 
+    //TODO resistances should probably be used in post processing
     /** Resistance profile for a chemical family, or null if not rated. */
     public ResistanceProfile getResistanceProfile(ChemicalFamily family) {
         return resistances.get(family);
