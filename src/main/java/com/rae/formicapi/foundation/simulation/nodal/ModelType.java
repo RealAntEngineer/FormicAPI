@@ -1,7 +1,5 @@
 package com.rae.formicapi.foundation.simulation.nodal;
 
-import com.rae.formicapi.foundation.math.operators.backend.cpu.CpuDoubleVector;
-import com.rae.formicapi.foundation.math.solvers.LeastSquare;
 import com.rae.formicapi.foundation.simulation.nodal.core.DomainModel;
 import com.rae.formicapi.foundation.simulation.nodal.core.Node;
 import com.rae.formicapi.foundation.simulation.nodal.core.SimulationComponent;
@@ -26,30 +24,30 @@ public enum ModelType {
     THERMAL("Temperature [K]", "Heat flux [W]") {
         @Override
         public void solve(DomainModel domain, List<SimulationComponent> components) {
-            SimulationContext ctx    = domain.getContext();
-            double[]          x0     = nodeValues(domain);
-            LeastSquare.solve(ctx.matrix, new CpuDoubleVector(ctx.rhs), new CpuDoubleVector(x0), 5000, 1e-3f);
-            applyResult(domain, x0);
+            SimulationContext ctx = domain.getContext();
+            double[]          x   = nodeValues(domain);
+            BackendLinearSolver.solve(ctx, x);
+            applyResult(domain, x);
         }
     },
 
     MECHANICAL("Angular velocity [rad/s]", "Torque [N·m]") {
         @Override
         public void solve(DomainModel domain, List<SimulationComponent> components) {
-            SimulationContext ctx    = domain.getContext();
-            double[]          x0     = nodeValues(domain);
-            LeastSquare.solve(ctx.matrix, new CpuDoubleVector(x0), new CpuDoubleVector(ctx.rhs), 5000, 1e-3f);
-            applyResult(domain, x0);
+            SimulationContext ctx = domain.getContext();
+            double[]          x   = nodeValues(domain);
+            BackendLinearSolver.solve(ctx, x);
+            applyResult(domain, x);
         }
     },
 
     HYDRAULIC("Pressure [Pa]", "Mass flow [kg/s]") {
         @Override
         public void solve(DomainModel domain, List<SimulationComponent> components) {
-            SimulationContext ctx    = domain.getContext();
-            double[]          x0     = nodeValues(domain);
-            LeastSquare.solve(ctx.matrix, new CpuDoubleVector(ctx.rhs), new CpuDoubleVector(x0), 5000, 1e-3f);
-            applyResult(domain, x0);
+            SimulationContext ctx = domain.getContext();
+            double[]          x   = nodeValues(domain);
+            BackendLinearSolver.solve(ctx, x);
+            applyResult(domain, x);
         }
     };
 

@@ -1,4 +1,4 @@
-package com.rae.exemple;
+package com.rae.exemple.operators_backend;
 
 import com.rae.formicapi.foundation.math.operators.backend.cpu.CpuDoubleVector;
 import com.rae.formicapi.foundation.math.operators.backend.cpu.CpuExecutor;

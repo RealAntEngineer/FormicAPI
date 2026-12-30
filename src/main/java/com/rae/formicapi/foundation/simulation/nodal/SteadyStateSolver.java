@@ -8,14 +8,11 @@ import java.util.Map;
 
 public class SteadyStateSolver {
 
-    private static final int    MAX_ITER  = 50;
-    private static final double TOLERANCE = 1e-3;
-
     public static void solve(SimulationModel model) {
 
         List<ModelType> order = model.getSolveOrder();
 
-        for (int iter = 0; iter < MAX_ITER; iter++) {
+        for (int iter = 0; iter < SimulationBackendConfig.COUPLING_MAX_ITER; iter++) {
 
             // 1. Rebuild all contexts — zeroes every matrix and RHS
             Map<ModelType, SimulationContext> ctxMap = new EnumMap<>(ModelType.class);
@@ -42,7 +39,7 @@ public class SteadyStateSolver {
                 maxDelta = Math.max(maxDelta, maxChange(domain, before));
             }
 
-            if (maxDelta < TOLERANCE) break;
+            if (maxDelta < SimulationBackendConfig.COUPLING_TOLERANCE) break;
         }
     }
 

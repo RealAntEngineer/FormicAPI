@@ -41,7 +41,7 @@ public class DomainModel {
      */
     public SimulationContext rebuildContext() {
         int n = nodes.size();
-        context = new SimulationContext(n, false);
+        context = new SimulationContext(n);
         int id = 0;
         for (Node node : nodes) {
             node.setId(type, id);
@@ -62,4 +62,4 @@ public class DomainModel {
             throw new IllegalStateException("rebuildContext() not called for domain " + type);
         return context;
     }
-}
+}
